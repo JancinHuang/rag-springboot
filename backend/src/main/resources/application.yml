@@ -15,7 +15,11 @@ spring:
 app:
   datasource:
     mysql:
-      jdbc-url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DB:rag_meta}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
+      # No serverTimezone param: MySQL DATETIME columns hold the MySQL session's wall-clock
+      # time (local Windows MySQL here is UTC+8), so the driver must interpret them in the
+      # connection's local zone too. serverTimezone=UTC re-interpreted them as UTC and the
+      # Timestamp -> LocalDateTime conversion added another +8h.
+      jdbc-url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DB:rag_meta}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true
       username: ${MYSQL_USER:root}
       password: ${MYSQL_PASSWORD:}
       driver-class-name: com.mysql.cj.jdbc.Driver
