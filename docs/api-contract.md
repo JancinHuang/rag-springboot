@@ -13,8 +13,9 @@ endpoints or env vars without updating this file first.
 - Retrieval modes (enum, case-sensitive, never renamed):
   `VECTOR`, `BM25`, `HYBRID_RRF`, `HYBRID_RRF_RERANK`.
 - Configuration comes only from env vars already declared in `.env.example`:
-  `DB_*`, `MYSQL_*`, `LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`,
+  `DB_*`, `MYSQL_*`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`,
   `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `RERANKER_URL`.
+  Empty `LLM_MODEL` means chat streaming is unavailable.
   Do not invent new env var names here without adding them to `.env.example` first.
 - `EMBEDDING_MODEL` must produce vectors of exactly 1024 dimensions to match `vector(1024)`.
   `EMBEDDING_PROVIDER` accepts `placeholder` (local development only; evaluation must reject or

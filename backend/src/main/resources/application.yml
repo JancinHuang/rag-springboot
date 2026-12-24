@@ -47,6 +47,15 @@ app:
     # Cross-encoder reranker timeouts (application properties, not env vars).
     connect-timeout-ms: 3000
     read-timeout-ms: 5000
+  chat:
+    # SSE emitter timeout for /api/v1/chat/stream (application property, not an env var).
+    sse-timeout-ms: 120000
+  llm:
+    # OpenAI-compatible chat completion settings (application properties, not env vars).
+    connect-timeout-ms: 5000
+    response-timeout-ms: 30000
+    stream-timeout-ms: 120000
+    temperature: 0.3
   embedding:
     # Embedding client settings (application properties, not env vars).
     connect-timeout-ms: 5000

@@ -63,6 +63,18 @@ public class RetrievalService {
     }
 
     public RetrievalResponse search(RetrievalSearchRequest request) {
+        return executeSearch(request, true);
+    }
+
+    /**
+     * Runs the same validation and retrieval but does NOT persist retrieval_log telemetry.
+     * Used by chat streaming, which persists telemetry once with message_id and chat timings.
+     */
+    public RetrievalResponse searchRetrievalOnly(RetrievalSearchRequest request) {
+        return executeSearch(request, false);
+    }
+
+    private RetrievalResponse executeSearch(RetrievalSearchRequest request, boolean persistTelemetry) {
         long startNanos = System.nanoTime();
         if (request == null) {
             throw new IllegalArgumentException("Request body is required");
@@ -145,11 +157,13 @@ public class RetrievalService {
         response.setTelemetry(new RetrievalTelemetry(recallMs, rerankMs, 0L, totalMs));
 
         // Best-effort telemetry persistence: a DB failure must not break the retrieval response.
-        try {
-            retrievalLogRepository.save(kbId, mode, query, recallMs, rerankMs, 0L, totalMs, results);
-        } catch (Exception ex) {
-            log.error("Failed to persist retrieval telemetry for kbId={}, mode={}: {}",
-                    kbId, mode, describe(ex));
+        if (persistTelemetry) {
+            try {
+                retrievalLogRepository.save(kbId, mode, query, recallMs, rerankMs, 0L, totalMs, results);
+            } catch (Exception ex) {
+                log.error("Failed to persist retrieval telemetry for kbId={}, mode={}: {}",
+                        kbId, mode, describe(ex));
+            }
         }
         return response;
     }

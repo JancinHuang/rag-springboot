@@ -18,7 +18,7 @@ Monolithic, layered backend with a single-repo frontend hosting two UIs:
   - PostgreSQL `rag_kb` + pgvector — `parent_chunk` / `child_chunk` with `vector(1024)` (`DB_*` env vars).
   - Local Lucene index — BM25 keyword index owned by `backend/`; its directory is an application
     config property, not an environment variable (no new env vars are introduced).
-- **External**: LLM (`LLM_BASE_URL` / `LLM_API_KEY`), embeddings (`EMBEDDING_PROVIDER`,
+- **External**: LLM (`LLM_MODEL`, `LLM_BASE_URL` / `LLM_API_KEY`), embeddings (`EMBEDDING_PROVIDER`,
   `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`), reranker (`RERANKER_URL`).
   `EMBEDDING_PROVIDER` accepts `placeholder` (local development only; eval rejects or marks
   placeholder output `unverified`), `openai`, or `ollama`.
@@ -137,7 +137,7 @@ Idempotency and cleanup rules:
   ranking (RRF results returned un-reranked), log a warning, and record `rerank_ms` for the failed
   attempt. The response keeps the requested `mode` value (no new enum or field); evaluators should
   read the warning/telemetry when interpreting `HYBRID_RRF_RERANK` runs.
-- **LLM / embedding endpoints** are read from `LLM_BASE_URL`, `LLM_API_KEY`, `EMBEDDING_MODEL` only;
+- **LLM / embedding endpoints** are read from `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `EMBEDDING_MODEL` only;
   failures surface via the `error` SSE event or `FAILED` document status — no silent fallbacks.
 - **Telemetry**: every retrieval/chat call logs `recall_ms` (vector + BM25 recall and RRF),
   `rerank_ms` (Cross-encoder), `ttft_ms` (streaming answer only; 0 otherwise), `total_ms` (whole
