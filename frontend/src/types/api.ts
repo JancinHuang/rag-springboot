@@ -86,3 +86,40 @@ export interface MessageResponse {
   createdAt: string
   citations: ChatCitation[]
 }
+
+/** Retrieval modes (enum, case-sensitive, never renamed). */
+export type RetrievalMode = 'VECTOR' | 'BM25' | 'HYBRID_RRF' | 'HYBRID_RRF_RERANK'
+
+export interface RetrievalSearchRequest {
+  kbId: string
+  query: string
+  mode: RetrievalMode
+  topK?: number
+  rerankTopN?: number
+}
+
+export interface RetrievalResult {
+  parentId: string
+  chunkIndex: number
+  docId: string
+  content: string
+  score: number
+  rank: number
+  /** VECTOR | BM25 | HYBRID | RERANK */
+  source: string
+}
+
+/** Telemetry keys stay snake_case in JSON per docs/api-contract.md. */
+export interface RetrievalTelemetry {
+  recall_ms: number
+  rerank_ms: number
+  ttft_ms: number
+  total_ms: number
+}
+
+export interface RetrievalResponse {
+  mode: RetrievalMode
+  query: string
+  results: RetrievalResult[]
+  telemetry: RetrievalTelemetry
+}
