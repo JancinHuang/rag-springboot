@@ -1,0 +1,115 @@
+{
+  "runId": "2026-12-25-003",
+  "createdAt": "2026-12-24T21:38:53",
+  "backendUrl": "http://127.0.0.1:8080",
+  "kbId": "e216f7d7-ff0a-4c84-85ca-2c21324537e5",
+  "embeddingProvider": "ollama",
+  "embeddingModel": "bge-m3",
+  "embeddingDim": 1024,
+  "reranker": {
+    "url": "http://127.0.0.1:11435/v1/rerank",
+    "model": "qllama/bge-reranker-v2-m3",
+    "configured": true
+  },
+  "rrfK": 60,
+  "topK": 20,
+  "rerankTopN": 5,
+  "seed": 42,
+  "chunk": {
+    "parentSize": 1000,
+    "childSize": 300,
+    "childOverlap": 50
+  },
+  "dataset": {
+    "path": "eval/datasets/esp32_qa.jsonl",
+    "questions": 20,
+    "sha256": "57d4b548a3cc4dc94583331f416e84c42c127266c6d8216a40d1b221bb8e3019"
+  },
+  "metrics": {
+    "VECTOR": {
+      "queries": 20,
+      "evaluated": 20,
+      "errors": 0,
+      "rerankAppliedQueries": null,
+      "rerankDegraded": false,
+      "verified": true,
+      "hitRateAt5": 0.85,
+      "hitRateAt20": 0.9,
+      "mrr": 0.6937,
+      "latency": {
+        "meanRecallMs": 50.25,
+        "meanRerankMs": 0.0,
+        "meanTotalMs": 50.25
+      },
+      "returnedCounts": [
+        20
+      ]
+    },
+    "BM25": {
+      "queries": 20,
+      "evaluated": 20,
+      "errors": 0,
+      "rerankAppliedQueries": null,
+      "rerankDegraded": false,
+      "verified": true,
+      "hitRateAt5": 0.95,
+      "hitRateAt20": 1.0,
+      "mrr": 0.8014,
+      "latency": {
+        "meanRecallMs": 3.3,
+        "meanRerankMs": 0.0,
+        "meanTotalMs": 3.3
+      },
+      "returnedCounts": [
+        20
+      ]
+    },
+    "HYBRID_RRF": {
+      "queries": 20,
+      "evaluated": 20,
+      "errors": 0,
+      "rerankAppliedQueries": null,
+      "rerankDegraded": false,
+      "verified": true,
+      "hitRateAt5": 0.9,
+      "hitRateAt20": 1.0,
+      "mrr": 0.8151,
+      "latency": {
+        "meanRecallMs": 33.3,
+        "meanRerankMs": 0.0,
+        "meanTotalMs": 33.3
+      },
+      "returnedCounts": [
+        20
+      ]
+    },
+    "HYBRID_RRF_RERANK": {
+      "queries": 20,
+      "evaluated": 20,
+      "errors": 0,
+      "rerankAppliedQueries": 20,
+      "rerankDegraded": false,
+      "verified": true,
+      "hitRateAt5": 0.95,
+      "hitRateAt20": 0.95,
+      "mrr": 0.925,
+      "latency": {
+        "meanRecallMs": 139.15,
+        "meanRerankMs": 12322.2,
+        "meanTotalMs": 12461.85
+      },
+      "returnedCounts": [
+        5
+      ]
+    }
+  },
+  "verified": true,
+  "notes": [
+    "Hit requires an exact (parentId, chunkIndex) match against a ground-truth entry.",
+    "MRR uses the first relevant result within the returned list (top-20 request).",
+    "HYBRID_RRF_RERANK normally returns at most rerankTopN=5 rows.",
+    "verified=false means a mode silently degraded (e.g. reranker auth/timeout): not valid for the thesis.",
+    "Placeholder embeddings would invalidate this run; the runner refuses to start in that mode."
+  ],
+  "wallClockSeconds": 252.8
+}

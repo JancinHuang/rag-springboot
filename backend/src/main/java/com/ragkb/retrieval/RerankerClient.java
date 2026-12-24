@@ -24,14 +24,18 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ragkb.config.RerankerProperties;
 
 /**
- * Cross-encoder reranker client for the DashScope qwen3-rerank text-rerank endpoint
- * (RERANKER_URL). Authentication reuses EMBEDDING_API_KEY (Bearer); no retries —
- * failures are surfaced as RerankerException so the caller can fall back to HYBRID_RRF.
+ * Cross-encoder reranker client for an OpenAI-compatible rerank endpoint (RERANKER_URL).
+ *
+ * Request body is flat: {"model", "query", "documents": [...], "top_n"} and the response
+ * carries a top-level "results" array of {"index", "relevance_score"}. The model name comes
+ * from app.reranker.model; the service rejects names it cannot serve.
+ *
+ * Authentication optionally reuses EMBEDDING_API_KEY (Bearer) and is only sent when that
+ * variable is non-empty, so local/no-auth rerankers work unchanged. No retries — failures
+ * are surfaced as RerankerException so the caller can fall back to HYBRID_RRF.
  */
 @Component
 public class RerankerClient {
-
-    private static final String RERANK_MODEL = "qwen3-rerank";
 
     private final RerankerProperties properties;
     private final String rerankerUrl;
@@ -95,16 +99,16 @@ public class RerankerClient {
 
     private String buildRequestJson(String query, List<String> documents, int topN) {
         ObjectNode root = objectMapper.createObjectNode();
-        root.put("model", RERANK_MODEL);
-        ObjectNode input = root.putObject("input");
-        input.put("query", query == null ? "" : query);
-        ArrayNode docs = input.putArray("documents");
+        String model = properties.getModel();
+        if (model != null && !model.isEmpty()) {
+            root.put("model", model);
+        }
+        root.put("query", query == null ? "" : query);
+        ArrayNode docs = root.putArray("documents");
         for (String doc : documents) {
             docs.add(doc == null ? "" : doc);
         }
-        ObjectNode parameters = root.putObject("parameters");
-        parameters.put("top_n", topN);
-        parameters.put("return_documents", false);
+        root.put("top_n", topN);
         try {
             return objectMapper.writeValueAsString(root);
         } catch (IOException ex) {
@@ -115,9 +119,9 @@ public class RerankerClient {
     private List<RerankHit> parseResponse(String body) {
         try {
             JsonNode root = objectMapper.readTree(body);
-            JsonNode results = root.path("output").path("results");
+            JsonNode results = root.path("results");
             if (!results.isArray()) {
-                throw new RerankerException("Reranker response missing output.results: "
+                throw new RerankerException("Reranker response missing results: "
                         + abbreviate(body));
             }
             List<RerankHit> hits = new ArrayList<>(results.size());

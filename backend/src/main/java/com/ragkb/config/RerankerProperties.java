@@ -8,8 +8,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "app.reranker")
 public class RerankerProperties {
 
+    private String model = "";
     private int connectTimeoutMs = 3000;
     private int readTimeoutMs = 5000;
+
+    public String getModel() {
+        return model;
+    }
+
+    public void setModel(String model) {
+        this.model = model == null ? "" : model.trim();
+    }
 
     public int getConnectTimeoutMs() {
         return connectTimeoutMs;

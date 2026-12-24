@@ -45,8 +45,13 @@ app:
     root: ./data/uploads
   reranker:
     # Cross-encoder reranker timeouts (application properties, not env vars).
+    # The local bge-reranker-v2-m3 service needs several seconds per batch of 20
+    # x 300-char child chunks, so the read timeout is well above the DashScope default.
     connect-timeout-ms: 3000
-    read-timeout-ms: 5000
+    read-timeout-ms: 30000
+    # Reranker model name sent in the request body; empty keeps RerankerClient's built-in default.
+    # The endpoint rejects names it cannot serve (e.g. DashScope's qwen3-rerank on a local service).
+    model: qllama/bge-reranker-v2-m3
   chat:
     # SSE emitter timeout for /api/v1/chat/stream (application property, not an env var).
     sse-timeout-ms: 120000
