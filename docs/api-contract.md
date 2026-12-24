@@ -1,0 +1,129 @@
+# API Contract (v0.1)
+
+Authoritative source for HTTP endpoints, request/response fields, and telemetry.
+Derived from the project proposals in `docs/` and `.env.example`. Do not add or rename
+endpoints or env vars without updating this file first.
+
+## Conventions
+
+- Base path: `/api/v1`
+- Content type: `application/json; charset=UTF-8` (file upload uses `multipart/form-data`; chat stream uses `text/event-stream`)
+- Response envelope: `{ "code": 0, "message": "ok", "data": ... }`; errors use non-zero `code` and a matching HTTP status.
+- IDs are string UUIDs. Timestamps are ISO-8601 strings.
+- Retrieval modes (enum, case-sensitive, never renamed):
+  `VECTOR`, `BM25`, `HYBRID_RRF`, `HYBRID_RRF_RERANK`.
+- Configuration comes only from env vars already declared in `.env.example`:
+  `DB_*`, `MYSQL_*`, `LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `RERANKER_URL`.
+  Do not invent new env var names here without adding them to `.env.example` first.
+
+## Resources
+
+### Knowledge bases
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/knowledge-bases` | List knowledge bases |
+| POST | `/api/v1/knowledge-bases` | Create: `{ "name": string, "description": string }` |
+| GET | `/api/v1/knowledge-bases/{kbId}` | Get one |
+| PUT | `/api/v1/knowledge-bases/{kbId}` | Update `{ "name"?, "description"? }` |
+| DELETE | `/api/v1/knowledge-bases/{kbId}` | Delete KB and its documents/chunks |
+
+Knowledge base object: `{ "id", "name", "description", "documentCount", "createdAt", "updatedAt" }`.
+
+### Documents
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/knowledge-bases/{kbId}/documents` | List documents (paginated: `page`, `size`) |
+| POST | `/api/v1/knowledge-bases/{kbId}/documents` | Upload `multipart/form-data` field `file` (PDF / Word) |
+| GET | `/api/v1/documents/{docId}` | Document metadata + parse/chunk status |
+| DELETE | `/api/v1/documents/{docId}` | Delete document, its chunks, and index entries |
+| GET | `/api/v1/documents/{docId}/chunks` | List parent chunks with child chunk counts |
+
+Document object: `{ "id", "kbId", "filename", "mimeType", "sizeBytes", "status", "errorMessage", "chunkCount", "createdAt" }`.
+`status` enum: `PENDING`, `PARSING`, `CHUNKING`, `EMBEDDING`, `READY`, `FAILED`.
+
+### Retrieval (used by chat and by `eval/`)
+
+`POST /api/v1/retrieval/search`
+
+Request:
+```json
+{
+  "kbId": "string",
+  "query": "string",
+  "mode": "VECTOR | BM25 | HYBRID_RRF | HYBRID_RRF_RERANK",
+  "topK": 20,
+  "rerankTopN": 5
+}
+```
+
+- `topK`: final candidate count returned (default 20, matching the proposals' top-20 fusion cutoff).
+- `rerankTopN`: max results after reranking, only meaningful for `HYBRID_RRF_RERANK` (default 5).
+- For `VECTOR` / `BM25`, only that single retriever runs and `rerankTopN` is ignored.
+- For `HYBRID_RRF`, vector and BM25 candidates are fused with RRF.
+- For `HYBRID_RRF_RERANK`, RRF results are rescored by the Cross-encoder at `RERANKER_URL`.
+
+Response `data`:
+```json
+{
+  "mode": "HYBRID_RRF_RERANK",
+  "query": "string",
+  "results": [
+    {
+      "parentId": "string",
+      "chunkIndex": 0,
+      "docId": "string",
+      "content": "string",
+      "score": 0.0,
+      "rank": 1,
+      "source": "VECTOR | BM25 | HYBRID | RERANK"
+    }
+  ],
+  "telemetry": {
+    "recall_ms": 0,
+    "rerank_ms": 0,
+    "ttft_ms": 0,
+    "total_ms": 0
+  }
+}
+```
+
+- `chunkIndex` is the child chunk's ordinal within its parent (starting at 0) and must be
+  returned with every result so citations can point at `parent_id` + `chunk_index`.
+- `telemetry.ttft_ms` is `0` for non-streaming retrieval; it is populated on chat streams.
+
+### Chat (SSE streaming)
+
+`POST /api/v1/chat/stream` — response `text/event-stream`
+
+Request:
+```json
+{
+  "kbId": "string",
+  "question": "string",
+  "mode": "HYBRID_RRF_RERANK",
+  "sessionId": "string | null"
+}
+```
+
+Event order:
+1. `event: citations` — `data`: `{ "sessionId", "messageId", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }`
+2. `event: delta` (zero or more) — `data`: `{ "text": "string" }`
+3. `event: done` — `data`: `{ "sessionId", "messageId", "telemetry": { "recall_ms", "rerank_ms", "ttft_ms", "total_ms" } }`
+4. `event: error` — `data`: `{ "code", "message" }`
+
+`ttft_ms` is measured from request receipt to the first `delta` event.
+
+### Conversations
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/conversations` | List sessions (paginated) |
+| GET | `/api/v1/conversations/{sessionId}/messages` | Messages with citations |
+| DELETE | `/api/v1/conversations/{sessionId}` | Delete session and messages |
+
+## Telemetry fields (required everywhere retrieval is logged)
+
+`recall_ms` (vector + BM25 recall + RRF fusion), `rerank_ms` (Cross-encoder), `ttft_ms` (streaming answer only), `total_ms` (whole request).
+Retrieval logs must also persist `parent_id` and `chunk_index` for every citation.

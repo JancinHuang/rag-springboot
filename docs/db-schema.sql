@@ -1,0 +1,139 @@
+-- ============================================================================
+-- Authoritative schema (v0.1) for the RAG knowledge-base system.
+-- Derived from docker-compose.yml (.env.example) and the proposals in docs/.
+-- Two databases are used, so this file has two sections:
+--   1) MySQL (rag_meta)      -> business/metadata tables
+--   2) PostgreSQL (rag_kb)   -> pgvector vector store (parents, child chunks, embeddings)
+--
+-- NOTE: embedding dimension below is 1024 as a v0 placeholder; it MUST match the
+-- EMBEDDING_MODEL selected in .env. Changing it requires a migration; never edit
+-- this file ad hoc — update it and add a migration together.
+-- ============================================================================
+
+
+-- ============================================================================
+-- SECTION 1: MySQL 8.0 — database `rag_meta` (MYSQL_DB)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS knowledge_base (
+    id            CHAR(36)     NOT NULL,
+    name          VARCHAR(128) NOT NULL,
+    description   VARCHAR(1024)         DEFAULT NULL,
+    created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_kb_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS document (
+    id            CHAR(36)     NOT NULL,
+    kb_id         CHAR(36)     NOT NULL,
+    filename      VARCHAR(255) NOT NULL,
+    mime_type     VARCHAR(128) NOT NULL,
+    size_bytes    BIGINT       NOT NULL DEFAULT 0,
+    storage_path  VARCHAR(512) NOT NULL,
+    status        VARCHAR(16)  NOT NULL DEFAULT 'PENDING', -- PENDING|PARSING|CHUNKING|EMBEDDING|READY|FAILED
+    error_message VARCHAR(1024)         DEFAULT NULL,
+    chunk_count   INT          NOT NULL DEFAULT 0,
+    created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_document_kb (kb_id, created_at),
+    CONSTRAINT fk_document_kb FOREIGN KEY (kb_id) REFERENCES knowledge_base (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS chat_session (
+    id            CHAR(36)     NOT NULL,
+    kb_id         CHAR(36)     NOT NULL,
+    title         VARCHAR(255)          DEFAULT NULL,
+    created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_session_kb (kb_id, updated_at),
+    CONSTRAINT fk_session_kb FOREIGN KEY (kb_id) REFERENCES knowledge_base (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS chat_message (
+    id            CHAR(36)     NOT NULL,
+    session_id    CHAR(36)     NOT NULL,
+    role          VARCHAR(16)  NOT NULL,                 -- user|assistant
+    content       MEDIUMTEXT   NOT NULL,
+    mode          VARCHAR(32)           DEFAULT NULL,    -- VECTOR|BM25|HYBRID_RRF|HYBRID_RRF_RERANK
+    created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_message_session (session_id, created_at),
+    CONSTRAINT fk_message_session FOREIGN KEY (session_id) REFERENCES chat_session (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Citations attached to an assistant message. parent_id / chunk_index match the
+-- identifiers stored in PostgreSQL (rag_kb.parent_chunk / child_chunk).
+CREATE TABLE IF NOT EXISTS message_citation (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    message_id    CHAR(36)     NOT NULL,
+    parent_id     CHAR(36)     NOT NULL,
+    chunk_index   INT          NOT NULL,
+    doc_id        CHAR(36)     NOT NULL,
+    rank_no       INT          NOT NULL,
+    score         DOUBLE       NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_citation_message (message_id, rank_no),
+    CONSTRAINT fk_citation_message FOREIGN KEY (message_id) REFERENCES chat_message (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Per-request telemetry, one row per retrieval/answer call.
+CREATE TABLE IF NOT EXISTS retrieval_log (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    kb_id         CHAR(36)     NOT NULL,
+    message_id    CHAR(36)              DEFAULT NULL,
+    mode          VARCHAR(32)  NOT NULL,
+    query_text    TEXT         NOT NULL,
+    recall_ms     INT          NOT NULL DEFAULT 0,
+    rerank_ms     INT          NOT NULL DEFAULT 0,
+    ttft_ms       INT          NOT NULL DEFAULT 0,
+    total_ms      INT          NOT NULL DEFAULT 0,
+    created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_retrieval_log_kb (kb_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+
+-- ============================================================================
+-- SECTION 2: PostgreSQL 16 + pgvector — database `rag_kb` (DB_NAME)
+-- ============================================================================
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- Parent chunk: the larger context window handed to the LLM / returned in citations.
+CREATE TABLE IF NOT EXISTS parent_chunk (
+    id            CHAR(36)     PRIMARY KEY,
+    kb_id         CHAR(36)     NOT NULL,
+    doc_id        CHAR(36)     NOT NULL,
+    parent_index  INT          NOT NULL,
+    content       TEXT         NOT NULL,
+    char_start    INT                   DEFAULT NULL,
+    char_end      INT                   DEFAULT NULL,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (doc_id, parent_index)
+);
+
+-- Child chunk: the small unit that is embedded and matched (with sliding-window overlap).
+CREATE TABLE IF NOT EXISTS child_chunk (
+    id            CHAR(36)     PRIMARY KEY,
+    parent_id     CHAR(36)     NOT NULL REFERENCES parent_chunk (id) ON DELETE CASCADE,
+    kb_id         CHAR(36)     NOT NULL,
+    doc_id        CHAR(36)     NOT NULL,
+    chunk_index   INT          NOT NULL,          -- ordinal within parent, starts at 0
+    content       TEXT         NOT NULL,
+    char_start    INT                   DEFAULT NULL,
+    char_end      INT                   DEFAULT NULL,
+    embedding     vector(1024),                   -- see dimension note at top of file
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (parent_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_parent_chunk_doc ON parent_chunk (doc_id);
+CREATE INDEX IF NOT EXISTS idx_child_chunk_doc ON child_chunk (doc_id);
+CREATE INDEX IF NOT EXISTS idx_child_chunk_parent ON child_chunk (parent_id);
+-- HNSW index for cosine similarity; requires a fixed vector dimension (1024 above).
+CREATE INDEX IF NOT EXISTS idx_child_chunk_embedding
+    ON child_chunk USING hnsw (embedding vector_cosine_ops);
