@@ -1,9 +1,13 @@
 package com.ragkb.service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import com.ragkb.common.NotFoundException;
@@ -14,16 +18,21 @@ import com.ragkb.dto.RetrievalSearchRequest;
 import com.ragkb.dto.RetrievalTelemetry;
 import com.ragkb.repository.KnowledgeBaseRepository;
 import com.ragkb.retrieval.Bm25Retriever;
+import com.ragkb.retrieval.RerankerClient;
+import com.ragkb.retrieval.RerankerClient.RerankHit;
+import com.ragkb.retrieval.RerankerException;
 import com.ragkb.retrieval.RetrievalCandidate;
 import com.ragkb.retrieval.RrfFuser;
 import com.ragkb.retrieval.VectorRetriever;
 
 /**
  * Retrieval orchestration for POST /api/v1/retrieval/search.
- * Slice 3B supports VECTOR, BM25 and HYBRID_RRF; HYBRID_RRF_RERANK returns 400 until slice 3C.
+ * Supports VECTOR, BM25, HYBRID_RRF and HYBRID_RRF_RERANK (with fallback to HYBRID_RRF).
  */
 @Service
 public class RetrievalService {
+
+    private static final Logger log = LoggerFactory.getLogger(RetrievalService.class);
 
     public static final int DEFAULT_TOP_K = 20;
     public static final int MAX_TOP_K = 100;
@@ -35,15 +44,18 @@ public class RetrievalService {
     private final VectorRetriever vectorRetriever;
     private final Bm25Retriever bm25Retriever;
     private final RrfFuser rrfFuser;
+    private final RerankerClient rerankerClient;
 
     public RetrievalService(KnowledgeBaseRepository knowledgeBaseRepository,
                             VectorRetriever vectorRetriever,
                             Bm25Retriever bm25Retriever,
-                            RrfFuser rrfFuser) {
+                            RrfFuser rrfFuser,
+                            RerankerClient rerankerClient) {
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.vectorRetriever = vectorRetriever;
         this.bm25Retriever = bm25Retriever;
         this.rrfFuser = rrfFuser;
+        this.rerankerClient = rerankerClient;
     }
 
     public RetrievalResponse search(RetrievalSearchRequest request) {
@@ -80,27 +92,31 @@ public class RetrievalService {
         }
 
         List<RetrievalCandidate> candidates;
+        long recallMs;
+        long rerankMs = 0L;
         switch (mode) {
-            case VECTOR -> candidates = vectorRetriever.search(kbId, query, topK);
-            case BM25 -> candidates = bm25Retriever.search(kbId, query, topK);
-            case HYBRID_RRF -> {
-                // Each route recalls at least the default fusion cutoff (20); the fused list is
-                // then truncated to the requested topK.
-                int routeTopK = Math.max(topK, DEFAULT_TOP_K);
-                // Embed the query exactly once and reuse it for the vector route.
-                float[] queryVector = vectorRetriever.embedQuery(query);
-                List<RetrievalCandidate> vectorResults =
-                        vectorRetriever.search(kbId, queryVector, routeTopK);
-                List<RetrievalCandidate> bm25Results =
-                        bm25Retriever.search(kbId, query, routeTopK);
-                candidates = rrfFuser.fuse(vectorResults, bm25Results, topK);
+            case VECTOR -> {
+                candidates = vectorRetriever.search(kbId, query, topK);
+                recallMs = elapsedMs(startNanos);
             }
-            case HYBRID_RRF_RERANK ->
-                    throw new IllegalArgumentException("Mode not implemented in slice 3B: " + mode);
+            case BM25 -> {
+                candidates = bm25Retriever.search(kbId, query, topK);
+                recallMs = elapsedMs(startNanos);
+            }
+            case HYBRID_RRF -> {
+                candidates = hybridRrf(kbId, query, topK);
+                recallMs = elapsedMs(startNanos);
+            }
+            case HYBRID_RRF_RERANK -> {
+                List<RetrievalCandidate> rrfCandidates = hybridRrf(kbId, query, topK);
+                // recall_ms covers query embedding + VECTOR + BM25 + RRF fusion only.
+                recallMs = elapsedMs(startNanos);
+                RerankOutcome outcome = rerank(rrfCandidates, query, rerankTopN);
+                candidates = outcome.candidates;
+                rerankMs = outcome.rerankMs;
+            }
             default -> throw new IllegalArgumentException("Unsupported retrieval mode: " + mode);
         }
-        // recall_ms covers query embedding + vector/BM25 recall + RRF fusion.
-        long recallMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
         List<RetrievalResult> results = new ArrayList<>(candidates.size());
         int rank = 1;
@@ -116,13 +132,101 @@ public class RetrievalService {
             results.add(result);
         }
 
-        long totalMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        long totalMs = elapsedMs(startNanos);
         RetrievalResponse response = new RetrievalResponse();
         response.setMode(mode);
         response.setQuery(query);
         response.setResults(results);
-        // Slice 3B: no rerank or persistence yet; ttft_ms is 0 for the retrieval endpoint.
-        response.setTelemetry(new RetrievalTelemetry(recallMs, 0L, 0L, totalMs));
+        // ttft_ms is 0 for the retrieval endpoint (streaming chat reports it later).
+        response.setTelemetry(new RetrievalTelemetry(recallMs, rerankMs, 0L, totalMs));
         return response;
+    }
+
+    /**
+     * Hybrid recall for HYBRID_RRF / HYBRID_RRF_RERANK: each route recalls at least the default
+     * fusion cutoff (20) and the fused list is truncated to the requested topK.
+     */
+    private List<RetrievalCandidate> hybridRrf(String kbId, String query, int topK) {
+        int routeTopK = Math.max(topK, DEFAULT_TOP_K);
+        // Embed the query exactly once and reuse it for the vector route.
+        float[] queryVector = vectorRetriever.embedQuery(query);
+        List<RetrievalCandidate> vectorResults =
+                vectorRetriever.search(kbId, queryVector, routeTopK);
+        List<RetrievalCandidate> bm25Results =
+                bm25Retriever.search(kbId, query, routeTopK);
+        return rrfFuser.fuse(vectorResults, bm25Results, topK);
+    }
+
+    /**
+     * Cross-encoder rerank of RRF candidates using child chunk text. Any timeout / error /
+     * non-2xx / parse failure, or an unconfigured RERANKER_URL, falls back to the RRF candidates
+     * (source HYBRID, RRF topK count); the response mode remains HYBRID_RRF_RERANK.
+     */
+    private RerankOutcome rerank(List<RetrievalCandidate> rrfCandidates, String query, int rerankTopN) {
+        if (rrfCandidates.isEmpty()) {
+            return new RerankOutcome(rrfCandidates, 0L);
+        }
+        if (!rerankerClient.isConfigured()) {
+            log.warn("RERANKER_URL is not configured; falling back to HYBRID_RRF");
+            return new RerankOutcome(rrfCandidates, 0L);
+        }
+        long startNanos = System.nanoTime();
+        try {
+            List<String> documents = new ArrayList<>(rrfCandidates.size());
+            for (RetrievalCandidate candidate : rrfCandidates) {
+                documents.add(candidate.getChildContent() == null ? "" : candidate.getChildContent());
+            }
+            List<RerankHit> hits = rerankerClient.rerank(query, documents, rerankTopN);
+            List<RetrievalCandidate> reranked = new ArrayList<>();
+            Set<Integer> usedIndices = new HashSet<>();
+            for (RerankHit hit : hits) {
+                if (reranked.size() >= rerankTopN) {
+                    break;
+                }
+                int index = hit.getIndex();
+                if (index < 0 || index >= rrfCandidates.size() || !usedIndices.add(index)) {
+                    log.warn("Skipping invalid or duplicate reranker index={} for {} candidate(s)",
+                            index, rrfCandidates.size());
+                    continue;
+                }
+                RetrievalCandidate source = rrfCandidates.get(index);
+                reranked.add(new RetrievalCandidate(
+                        source.getChildId(),
+                        source.getParentId(),
+                        source.getChunkIndex(),
+                        source.getDocId(),
+                        source.getContent(),
+                        source.getChildContent(),
+                        hit.getScore(),
+                        "RERANK"));
+            }
+            if (reranked.isEmpty()) {
+                throw new RerankerException("Reranker returned no valid candidate indices");
+            }
+            return new RerankOutcome(reranked, elapsedMs(startNanos));
+        } catch (RuntimeException ex) {
+            long elapsed = elapsedMs(startNanos);
+            log.warn("Reranker failed, falling back to HYBRID_RRF results: {}", describe(ex));
+            return new RerankOutcome(rrfCandidates, elapsed);
+        }
+    }
+
+    private long elapsedMs(long startNanos) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+    }
+
+    private String describe(Throwable ex) {
+        String message = ex.getMessage();
+        return message == null || message.isBlank() ? ex.getClass().getSimpleName() : message;
+    }
+
+    private static final class RerankOutcome {
+        private final List<RetrievalCandidate> candidates;
+        private final long rerankMs;
+
+        private RerankOutcome(List<RetrievalCandidate> candidates, long rerankMs) {
+            this.candidates = candidates;
+            this.rerankMs = rerankMs;
+        }
     }
 }

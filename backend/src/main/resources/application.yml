@@ -43,6 +43,10 @@ app:
   storage:
     # Root directory for uploaded documents (application property, not an env var).
     root: ./data/uploads
+  reranker:
+    # Cross-encoder reranker timeouts (application properties, not env vars).
+    connect-timeout-ms: 3000
+    read-timeout-ms: 5000
   embedding:
     # Embedding client settings (application properties, not env vars).
     connect-timeout-ms: 5000
