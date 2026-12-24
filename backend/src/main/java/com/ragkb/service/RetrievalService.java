@@ -17,6 +17,7 @@ import com.ragkb.dto.RetrievalResult;
 import com.ragkb.dto.RetrievalSearchRequest;
 import com.ragkb.dto.RetrievalTelemetry;
 import com.ragkb.repository.KnowledgeBaseRepository;
+import com.ragkb.repository.RetrievalLogRepository;
 import com.ragkb.retrieval.Bm25Retriever;
 import com.ragkb.retrieval.RerankerClient;
 import com.ragkb.retrieval.RerankerClient.RerankHit;
@@ -45,17 +46,20 @@ public class RetrievalService {
     private final Bm25Retriever bm25Retriever;
     private final RrfFuser rrfFuser;
     private final RerankerClient rerankerClient;
+    private final RetrievalLogRepository retrievalLogRepository;
 
     public RetrievalService(KnowledgeBaseRepository knowledgeBaseRepository,
                             VectorRetriever vectorRetriever,
                             Bm25Retriever bm25Retriever,
                             RrfFuser rrfFuser,
-                            RerankerClient rerankerClient) {
+                            RerankerClient rerankerClient,
+                            RetrievalLogRepository retrievalLogRepository) {
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.vectorRetriever = vectorRetriever;
         this.bm25Retriever = bm25Retriever;
         this.rrfFuser = rrfFuser;
         this.rerankerClient = rerankerClient;
+        this.retrievalLogRepository = retrievalLogRepository;
     }
 
     public RetrievalResponse search(RetrievalSearchRequest request) {
@@ -139,6 +143,14 @@ public class RetrievalService {
         response.setResults(results);
         // ttft_ms is 0 for the retrieval endpoint (streaming chat reports it later).
         response.setTelemetry(new RetrievalTelemetry(recallMs, rerankMs, 0L, totalMs));
+
+        // Best-effort telemetry persistence: a DB failure must not break the retrieval response.
+        try {
+            retrievalLogRepository.save(kbId, mode, query, recallMs, rerankMs, 0L, totalMs, results);
+        } catch (Exception ex) {
+            log.error("Failed to persist retrieval telemetry for kbId={}, mode={}: {}",
+                    kbId, mode, describe(ex));
+        }
         return response;
     }
 

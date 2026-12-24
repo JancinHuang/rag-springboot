@@ -45,6 +45,19 @@ public class DataSourceConfig {
         return new JdbcTemplate(dataSource);
     }
 
+    @Bean(name = "mysqlTransactionManager")
+    @Primary
+    public PlatformTransactionManager mysqlTransactionManager(
+            @Qualifier("mysqlDataSource") DataSource dataSource) {
+        return new DataSourceTransactionManager(dataSource);
+    }
+
+    @Bean(name = "mysqlTransactionTemplate")
+    public TransactionTemplate mysqlTransactionTemplate(
+            @Qualifier("mysqlTransactionManager") PlatformTransactionManager transactionManager) {
+        return new TransactionTemplate(transactionManager);
+    }
+
     @Bean(name = "postgresTransactionManager")
     public PlatformTransactionManager postgresTransactionManager(
             @Qualifier("postgresDataSource") DataSource dataSource) {
