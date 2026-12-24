@@ -3,7 +3,10 @@ package com.ragkb.repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -15,6 +18,7 @@ import com.pgvector.PGvector;
 import com.ragkb.dto.ChildChunkIndexRow;
 import com.ragkb.dto.DocumentChunkResponse;
 import com.ragkb.ingest.TextChunker;
+import com.ragkb.retrieval.RetrievalCandidate;
 
 /**
  * PostgreSQL rag_kb access for parent_chunk / child_chunk. Writes are parent-first inside one
@@ -119,6 +123,59 @@ public class PgChunkRepository {
                     return row;
                 },
                 docId);
+    }
+
+    /**
+     * VECTOR retrieval: cosine similarity (1 - cosine distance) over child embeddings in one KB.
+     * Ordered by ascending cosine distance (most similar first).
+     */
+    public List<RetrievalCandidate> searchByVector(String kbId, float[] queryVector, int topK) {
+        PGvector vector = new PGvector(queryVector);
+        return postgresJdbcTemplate.query(
+                "SELECT c.id AS child_id, c.parent_id, c.chunk_index, c.doc_id, "
+                        + "p.content AS parent_content, c.content AS child_content, "
+                        + "1 - (c.embedding <=> ?) AS score "
+                        + "FROM child_chunk c JOIN parent_chunk p ON p.id = c.parent_id "
+                        + "WHERE c.kb_id = ? AND c.embedding IS NOT NULL "
+                        + "ORDER BY c.embedding <=> ? LIMIT ?",
+                (rs, rowNum) -> new RetrievalCandidate(
+                        rs.getString("child_id"),
+                        rs.getString("parent_id"),
+                        rs.getInt("chunk_index"),
+                        rs.getString("doc_id"),
+                        rs.getString("parent_content"),
+                        rs.getString("child_content"),
+                        rs.getDouble("score"),
+                        "VECTOR"),
+                vector, kbId, vector, topK);
+    }
+
+    /**
+     * Batch lookup of child candidates by child id, used to resolve docId / parent content for BM25 hits.
+     */
+    public Map<String, RetrievalCandidate> findCandidatesByChildIds(List<String> childIds) {
+        if (childIds == null || childIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(childIds.size(), "?"));
+        String sql = "SELECT c.id AS child_id, c.parent_id, c.chunk_index, c.doc_id, "
+                + "p.content AS parent_content, c.content AS child_content "
+                + "FROM child_chunk c JOIN parent_chunk p ON p.id = c.parent_id "
+                + "WHERE c.id IN (" + placeholders + ")";
+        Map<String, RetrievalCandidate> result = new LinkedHashMap<>();
+        postgresJdbcTemplate.query(sql, rs -> {
+            String childId = rs.getString("child_id");
+            result.put(childId, new RetrievalCandidate(
+                    childId,
+                    rs.getString("parent_id"),
+                    rs.getInt("chunk_index"),
+                    rs.getString("doc_id"),
+                    rs.getString("parent_content"),
+                    rs.getString("child_content"),
+                    0.0,
+                    "BM25"));
+        }, childIds.toArray());
+        return result;
     }
 
     public List<DocumentChunkResponse> findParentChunksWithChildCount(String docId) {
