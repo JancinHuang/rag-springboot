@@ -13,13 +13,14 @@ import {
   Skeleton,
   Tooltip,
 } from 'tdesign-vue-next'
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
 import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage, useKbStore } from '@/stores/kb'
 import { useThemeStore } from '@/stores/theme'
+import type { ConversationResponse } from '@/types/api'
 import { fromNow } from '@/utils/datetime'
 
 const route = useRoute()
@@ -49,6 +50,67 @@ function startNewChat(): void {
   }
 }
 
+function conversationPath(sessionId: string): string {
+  return `/chat/${encodeURIComponent(sessionId)}`
+}
+
+function handleSelectConversation(conversation: ConversationResponse): void {
+  if (chatStore.streaming) {
+    MessagePlugin.info('正在回答中，请稍候')
+    return
+  }
+  if (chatStore.sessionId === conversation.id) {
+    if (route.params.sessionId !== conversation.id) {
+      void router.push(conversationPath(conversation.id))
+    }
+    return
+  }
+  void (async () => {
+    try {
+      await chatStore.openSession(conversation.id)
+      if (route.params.sessionId !== conversation.id) {
+        void router.push(conversationPath(conversation.id))
+      }
+    } catch (error) {
+      MessagePlugin.error(toErrorMessage(error))
+    }
+  })()
+}
+
+/** Keeps the chat state in sync with the /chat/:sessionId URL (incl. deep links). */
+async function syncRouteSession(raw: unknown): Promise<void> {
+  const sid = typeof raw === 'string' ? raw : ''
+  if (!sid) {
+    // /chat means "new conversation": drop the previously opened one.
+    if (!chatStore.streaming && chatStore.sessionId) {
+      chatStore.startNewChat()
+    }
+    return
+  }
+  if (sid === chatStore.sessionId) {
+    return
+  }
+  if (chatStore.streaming) {
+    MessagePlugin.info('正在回答中，请稍候')
+    const current = chatStore.sessionId
+    void router.replace(current ? conversationPath(current) : '/chat')
+    return
+  }
+  try {
+    await chatStore.openSession(sid)
+  } catch (error) {
+    MessagePlugin.error(toErrorMessage(error))
+  }
+}
+
+watch(
+  () => route.params.sessionId,
+  (raw) => {
+    void syncRouteSession(raw)
+  },
+  { immediate: true },
+)
+
 onMounted(async () => {
   if (kbStore.items.length === 0) {
     try {
@@ -65,6 +127,15 @@ onMounted(async () => {
     await conversationStore.load()
   } catch (error) {
     MessagePlugin.error(toErrorMessage(error))
+  }
+  // Deep link /chat/:sessionId: the session list (and its kbId) may arrive after
+  // the initial openSession() ran; adopt the conversation's KB once it is known.
+  const sid = typeof route.params.sessionId === 'string' ? route.params.sessionId : ''
+  if (sid) {
+    const conversation = conversationStore.items.find((c) => c.id === sid)
+    if (conversation?.kbId) {
+      chatStore.selectedKbId = conversation.kbId
+    }
   }
 })
 </script>
@@ -126,7 +197,7 @@ onMounted(async () => {
           </div>
           <Empty
             v-else-if="conversationStore.isEmpty"
-            title="还没有会话"
+            title="暂无历史对话"
             description="发起新对话后，历史会出现在这里。"
           />
           <ul v-else class="chat-history">
@@ -134,6 +205,11 @@ onMounted(async () => {
               v-for="conversation in conversationStore.items"
               :key="conversation.id"
               class="chat-history__item"
+              :class="{ 'chat-history__item--active': conversation.id === chatStore.sessionId }"
+              role="button"
+              tabindex="0"
+              @click="handleSelectConversation(conversation)"
+              @keydown.enter="handleSelectConversation(conversation)"
             >
               <ChatIcon class="chat-history__icon" />
               <div class="chat-history__main">
@@ -270,6 +346,27 @@ onMounted(async () => {
   gap: 8px;
   padding: 8px;
   border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.chat-history__item:hover {
+  background-color: var(--td-bg-color-container-hover);
+}
+
+.chat-history__item:focus-visible {
+  outline: 2px solid var(--td-brand-color);
+  outline-offset: -2px;
+}
+
+.chat-history__item--active,
+.chat-history__item--active:hover {
+  background-color: var(--td-brand-color-light);
+}
+
+.chat-history__item--active .chat-history__title {
+  color: var(--td-brand-color);
+  font-weight: 600;
 }
 
 .chat-history__icon {

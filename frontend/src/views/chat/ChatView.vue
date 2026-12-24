@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import { ChatIcon, SendIcon, UserIcon } from 'tdesign-icons-vue-next'
-import { Button, Empty, MessagePlugin, Select, Tag, Textarea, Tooltip } from 'tdesign-vue-next'
+import {
+  Button,
+  Empty,
+  MessagePlugin,
+  Select,
+  Skeleton,
+  Tag,
+  Textarea,
+  Tooltip,
+} from 'tdesign-vue-next'
 import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import { useChatStore } from '@/stores/chat'
+import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage } from '@/stores/kb'
 import type { ChatCitation, MessageResponse, RetrievalMode } from '@/types/api'
 import { formatDateTime, formatTime } from '@/utils/datetime'
 
+const route = useRoute()
+const router = useRouter()
 const chatStore = useChatStore()
+const conversationStore = useConversationStore()
 
 const MODE_OPTIONS: Array<{ label: string; value: RetrievalMode }> = [
   { label: 'VECTOR · 向量检索', value: 'VECTOR' },
@@ -60,6 +74,17 @@ async function handleSend(): Promise<void> {
   input.value = ''
   try {
     await chatStore.sendMessage(chatStore.selectedKbId, question, mode.value, chatStore.sessionId)
+    const sessionId = chatStore.sessionId
+    if (sessionId && route.params.sessionId !== sessionId) {
+      // First message of a fresh conversation: reflect the created session in the URL.
+      void router.replace(`/chat/${encodeURIComponent(sessionId)}`)
+    }
+    // Refresh the sidebar list so the new/updated conversation appears on top.
+    try {
+      await conversationStore.load()
+    } catch {
+      // Sidebar refresh is best-effort; the reply itself already succeeded.
+    }
   } catch (error) {
     MessagePlugin.error(toErrorMessage(error))
   }
@@ -81,8 +106,12 @@ watch(
 <template>
   <div class="chat-view">
     <div ref="messagesRef" class="chat-messages">
+      <div v-if="chatStore.loadingSession" class="chat-messages__loading">
+        <Skeleton v-for="n in 3" :key="n" theme="paragraph" />
+      </div>
+
       <div
-        v-if="chatStore.messages.length === 0 && !chatStore.streaming"
+        v-else-if="chatStore.messages.length === 0 && !chatStore.streaming"
         class="chat-messages__empty"
       >
         <Empty
@@ -219,6 +248,14 @@ watch(
   align-items: center;
   justify-content: center;
   height: 100%;
+}
+
+.chat-messages__loading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 860px;
+  margin: 0 auto;
 }
 
 .chat-messages__list {

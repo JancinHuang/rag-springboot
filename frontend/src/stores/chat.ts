@@ -3,6 +3,7 @@ import { ref } from 'vue'
 
 import { chatStream } from '@/api/chatStream'
 import { ApiError } from '@/api/request'
+import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage } from '@/stores/kb'
 import type { ChatCitation, MessageResponse, RetrievalMode, RetrievalTelemetry } from '@/types/api'
 
@@ -16,9 +17,10 @@ function localId(prefix: string): string {
 /**
  * Chat conversation state shared by ChatLayout (KB selector / sidebar) and ChatView.
  *
- * 5B handles the new-session flow: the first message sends sessionId=null, the
- * backend creates a session and returns its id in the citations/done events; the
- * id is kept here and reused by later messages. Historical session switching is 5C.
+ * New-session flow: the first message sends sessionId=null, the backend creates a
+ * session and returns its id in the citations/done events; the id is kept here and
+ * reused by later messages. Historical sessions are opened via openSession(), which
+ * reuses the conversation store's message loader.
  */
 export const useChatStore = defineStore('chat', () => {
   /** KB selected in the chat header; shared with ChatView for sending. */
@@ -28,6 +30,8 @@ export const useChatStore = defineStore('chat', () => {
   /** Messages of the current chat (optimistic user + completed assistant turns). */
   const messages = ref<MessageResponse[]>([])
   const streaming = ref(false)
+  /** True while a historical session's messages are being fetched. */
+  const loadingSession = ref(false)
   /** Content accumulated from `delta` events for the assistant message being streamed. */
   const streamingContent = ref('')
   /** Citations received for the in-flight assistant message (shown before `done`). */
@@ -48,6 +52,34 @@ export const useChatStore = defineStore('chat', () => {
     error.value = null
     lastTelemetry.value = null
     lastAssistantMessageId.value = null
+  }
+
+  /**
+   * Opens a historical conversation: reuses conversationStore.select() to fetch its
+   * messages, copies them into this store and adopts the conversation's KB.
+   */
+  async function openSession(id: string): Promise<void> {
+    if (streaming.value) {
+      return
+    }
+    const conversationStore = useConversationStore()
+    loadingSession.value = true
+    error.value = null
+    try {
+      await conversationStore.select(id)
+      sessionId.value = id
+      messages.value = conversationStore.orderedMessages.map((message) => ({ ...message }))
+      streamingContent.value = ''
+      streamingCitations.value = []
+      lastTelemetry.value = null
+      lastAssistantMessageId.value = null
+      const conversation = conversationStore.selected
+      if (conversation?.kbId) {
+        selectedKbId.value = conversation.kbId
+      }
+    } finally {
+      loadingSession.value = false
+    }
   }
 
   async function sendMessage(
@@ -144,12 +176,14 @@ export const useChatStore = defineStore('chat', () => {
     sessionId,
     messages,
     streaming,
+    loadingSession,
     streamingContent,
     streamingCitations,
     error,
     lastTelemetry,
     lastAssistantMessageId,
     startNewChat,
+    openSession,
     sendMessage,
   }
 })
