@@ -9,8 +9,6 @@ spring:
       enabled: true
       max-file-size: 100MB
       max-request-size: 120MB
-  jackson:
-    default-property-inclusion: non_null
 
 # Datasource configuration uses ONLY the env vars declared in .env.example.
 # Defaults match local Windows development; never hardcode secrets here.
