@@ -58,3 +58,31 @@ export interface PageResponse<T> {
   total: number
   items: T[]
 }
+
+export interface ConversationResponse {
+  id: string
+  kbId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** Citation attached to an assistant message (ordered by rank ASC). */
+export interface ChatCitation {
+  parentId: string
+  chunkIndex: number
+  docId: string
+  rank: number
+  score: number
+}
+
+export interface MessageResponse {
+  id: string
+  sessionId: string
+  /** "user" or "assistant". */
+  role: string
+  content: string
+  mode: string | null
+  createdAt: string
+  citations: ChatCitation[]
+}
