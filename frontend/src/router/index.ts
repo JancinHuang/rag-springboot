@@ -20,6 +20,13 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '知识库' },
       },
       {
+        // Documents of one knowledge base; the list page links here per card.
+        path: 'knowledge-bases/:kbId/documents',
+        name: 'KnowledgeBaseDocuments',
+        component: () => import('@/views/admin/DocumentManage.vue'),
+        meta: { requiresAuth: true, title: '文档管理' },
+      },
+      {
         path: 'documents',
         name: 'DocumentManage',
         component: () => import('@/views/admin/DocumentManage.vue'),
