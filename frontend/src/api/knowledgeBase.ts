@@ -17,6 +17,13 @@ export async function list(): Promise<KnowledgeBaseResponse[]> {
   return response.data
 }
 
+export async function get(id: string): Promise<KnowledgeBaseResponse> {
+  const response = await request.get<KnowledgeBaseResponse>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(id)}`,
+  )
+  return response.data
+}
+
 export async function create(body: KnowledgeBaseCreateRequest): Promise<KnowledgeBaseResponse> {
   const response = await request.post<KnowledgeBaseResponse>('/api/v1/knowledge-bases', body)
   return response.data

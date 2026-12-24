@@ -27,12 +27,6 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '文档管理' },
       },
       {
-        path: 'documents',
-        name: 'DocumentManage',
-        component: () => import('@/views/admin/DocumentManage.vue'),
-        meta: { requiresAuth: true, title: '文档管理' },
-      },
-      {
         path: 'conversations',
         name: 'ConversationList',
         component: () => import('@/views/admin/ConversationList.vue'),

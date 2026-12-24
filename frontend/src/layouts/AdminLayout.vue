@@ -2,7 +2,6 @@
 import {
   BookOpenIcon,
   ChatIcon,
-  FileIcon,
   MoonIcon,
   SearchIcon,
   SunnyIcon,
@@ -21,7 +20,6 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { path: '/admin/knowledge-bases', label: '知识库', icon: BookOpenIcon },
-  { path: '/admin/documents', label: '文档管理', icon: FileIcon },
   { path: '/admin/conversations', label: '会话记录', icon: ChatIcon },
   { path: '/admin/retrieval', label: '检索调试', icon: SearchIcon },
 ]
@@ -31,7 +29,14 @@ const router = useRouter()
 const themeStore = useThemeStore()
 
 // The active menu item follows the current route (deep links and reloads work).
-const activeMenu = computed<string>(() => route.path)
+// Documents pages (/admin/knowledge-bases/:kbId/documents) keep "知识库" active
+// since document management is entered from a knowledge base card.
+const activeMenu = computed<string>(() => {
+  if (route.path.startsWith('/admin/knowledge-bases')) {
+    return '/admin/knowledge-bases'
+  }
+  return route.path
+})
 
 // Breadcrumb placeholder: the first crumb is fixed, the second uses the route title.
 // Nested resource pages (e.g. a KB's documents) will push extra crumbs later.

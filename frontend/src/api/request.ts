@@ -24,9 +24,9 @@ export class ApiError extends Error {
 export const request: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL,
   timeout: 30000,
-  headers: {
-    'Content-Type': 'application/json; charset=UTF-8',
-  },
+  // No default Content-Type on purpose: axios sends application/json for object
+  // bodies by itself, and a hard-coded JSON default would make axios serialize
+  // FormData uploads into JSON (the browser must set the multipart boundary).
 })
 
 // Request interceptor: token injection hook.
