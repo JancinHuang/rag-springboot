@@ -13,20 +13,21 @@ import {
   Skeleton,
   Tooltip,
 } from 'tdesign-vue-next'
-import { computed, onMounted, ref } from 'vue'
-import { RouterView, useRouter } from 'vue-router'
+import { computed, onMounted } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
 
+import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage, useKbStore } from '@/stores/kb'
 import { useThemeStore } from '@/stores/theme'
 import { fromNow } from '@/utils/datetime'
 
+const route = useRoute()
 const router = useRouter()
 const kbStore = useKbStore()
 const conversationStore = useConversationStore()
+const chatStore = useChatStore()
 const themeStore = useThemeStore()
-
-const selectedKbId = ref('')
 
 const kbOptions = computed(() => kbStore.items.map((kb) => ({ label: kb.name, value: kb.id })))
 const showSkeleton = computed(
@@ -38,8 +39,14 @@ function goAdmin(): void {
 }
 
 function startNewChat(): void {
-  // 5B wires this to a fresh session; 5A only lays out the shell.
-  MessagePlugin.info('新对话将在 5B 实现')
+  if (chatStore.streaming) {
+    MessagePlugin.info('正在回答中，请稍候')
+    return
+  }
+  chatStore.startNewChat()
+  if (route.path !== '/chat') {
+    void router.push('/chat')
+  }
 }
 
 onMounted(async () => {
@@ -50,8 +57,8 @@ onMounted(async () => {
       MessagePlugin.error(toErrorMessage(error))
     }
   }
-  if (!selectedKbId.value && kbStore.items.length > 0) {
-    selectedKbId.value = kbStore.items[0].id
+  if (!chatStore.selectedKbId && kbStore.items.length > 0) {
+    chatStore.selectedKbId = kbStore.items[0].id
   }
   try {
     // Reuses the conversation store's list loading (ordered by updatedAt DESC).
@@ -74,7 +81,7 @@ onMounted(async () => {
         <div class="chat-header__kb">
           <span class="chat-header__kb-label">知识库</span>
           <Select
-            v-model="selectedKbId"
+            v-model="chatStore.selectedKbId"
             :options="kbOptions"
             placeholder="请选择知识库"
             class="chat-header__kb-select"

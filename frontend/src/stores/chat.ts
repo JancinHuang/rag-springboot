@@ -1,0 +1,155 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+import { chatStream } from '@/api/chatStream'
+import { ApiError } from '@/api/request'
+import { toErrorMessage } from '@/stores/kb'
+import type { ChatCitation, MessageResponse, RetrievalMode, RetrievalTelemetry } from '@/types/api'
+
+let localIdCounter = 0
+
+function localId(prefix: string): string {
+  localIdCounter += 1
+  return `local-${prefix}-${Date.now()}-${localIdCounter}`
+}
+
+/**
+ * Chat conversation state shared by ChatLayout (KB selector / sidebar) and ChatView.
+ *
+ * 5B handles the new-session flow: the first message sends sessionId=null, the
+ * backend creates a session and returns its id in the citations/done events; the
+ * id is kept here and reused by later messages. Historical session switching is 5C.
+ */
+export const useChatStore = defineStore('chat', () => {
+  /** KB selected in the chat header; shared with ChatView for sending. */
+  const selectedKbId = ref('')
+  /** Current backend session id (null until the first message starts a session). */
+  const sessionId = ref<string | null>(null)
+  /** Messages of the current chat (optimistic user + completed assistant turns). */
+  const messages = ref<MessageResponse[]>([])
+  const streaming = ref(false)
+  /** Content accumulated from `delta` events for the assistant message being streamed. */
+  const streamingContent = ref('')
+  /** Citations received for the in-flight assistant message (shown before `done`). */
+  const streamingCitations = ref<ChatCitation[]>([])
+  const error = ref<string | null>(null)
+  const lastTelemetry = ref<RetrievalTelemetry | null>(null)
+  const lastAssistantMessageId = ref<string | null>(null)
+
+  /** Clears the current conversation so the next message starts a fresh session. */
+  function startNewChat(): void {
+    if (streaming.value) {
+      return
+    }
+    sessionId.value = null
+    messages.value = []
+    streamingContent.value = ''
+    streamingCitations.value = []
+    error.value = null
+    lastTelemetry.value = null
+    lastAssistantMessageId.value = null
+  }
+
+  async function sendMessage(
+    kbId: string,
+    question: string,
+    mode: RetrievalMode,
+    requestSessionId: string | null = sessionId.value,
+  ): Promise<void> {
+    const trimmed = question.trim()
+    if (streaming.value) {
+      return
+    }
+    if (!kbId) {
+      throw new Error('请先选择知识库')
+    }
+    if (!trimmed) {
+      throw new Error('请输入问题')
+    }
+
+    // Optimistic user turn: shown immediately while the stream is starting.
+    messages.value.push({
+      id: localId('user'),
+      sessionId: sessionId.value ?? '',
+      role: 'user',
+      content: trimmed,
+      mode,
+      createdAt: new Date().toISOString(),
+      citations: [],
+    })
+    streaming.value = true
+    streamingContent.value = ''
+    streamingCitations.value = []
+    error.value = null
+    lastTelemetry.value = null
+
+    let doneReceived = false
+    let streamError: ApiError | null = null
+    try {
+      await chatStream(
+        { kbId, question: trimmed, mode, sessionId: requestSessionId ?? null },
+        {
+          onCitations: (payload) => {
+            if (payload.sessionId) {
+              sessionId.value = payload.sessionId
+            }
+            streamingCitations.value = payload.citations ?? []
+          },
+          onDelta: (text) => {
+            streamingContent.value += text
+          },
+          onDone: (payload) => {
+            doneReceived = true
+            if (payload.sessionId) {
+              sessionId.value = payload.sessionId
+            }
+            lastTelemetry.value = payload.telemetry ?? null
+            const assistantId = payload.messageId || localId('assistant')
+            lastAssistantMessageId.value = assistantId
+            messages.value.push({
+              id: assistantId,
+              sessionId: payload.sessionId ?? sessionId.value ?? '',
+              role: 'assistant',
+              content: streamingContent.value,
+              mode,
+              createdAt: new Date().toISOString(),
+              citations: streamingCitations.value,
+            })
+            streamingContent.value = ''
+            streamingCitations.value = []
+          },
+          onError: (code, message) => {
+            streamError = new ApiError(code, message)
+          },
+        },
+      )
+      if (streamError) {
+        throw streamError
+      }
+      if (!doneReceived) {
+        throw new Error('对话流意外中断')
+      }
+    } catch (err) {
+      error.value = toErrorMessage(err)
+      streamingContent.value = ''
+      streamingCitations.value = []
+      throw err
+    } finally {
+      streaming.value = false
+    }
+  }
+
+  return {
+    selectedKbId,
+    sessionId,
+    messages,
+    streaming,
+    streamingContent,
+    streamingCitations,
+    error,
+    lastTelemetry,
+    lastAssistantMessageId,
+    startNewChat,
+    sendMessage,
+  }
+})
