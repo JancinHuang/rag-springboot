@@ -132,9 +132,12 @@ Event order:
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/v1/conversations` | List sessions (paginated) |
-| GET | `/api/v1/conversations/{sessionId}/messages` | Messages with citations |
-| DELETE | `/api/v1/conversations/{sessionId}` | Delete session and messages |
+| GET | `/api/v1/conversations` | List sessions, paginated: `page` 1-based (default 1), `size` (default 20, range 1-100); ordered by `updatedAt` DESC; returns `ApiResponse<PageResponse<ConversationResponse>>` |
+| GET | `/api/v1/conversations/{sessionId}/messages` | Messages with citations, ordered by `createdAt` ASC then `id` ASC; citations ordered by `rank_no` ASC; unknown session -> 404; returns `ApiResponse<List<MessageResponse>>` |
+| DELETE | `/api/v1/conversations/{sessionId}` | Delete session (FK cascades to `chat_message` -> `message_citation`; `retrieval_log` rows are kept, no FK); unknown session -> 404; returns `ApiResponse.ok(null)` |
+
+`ConversationResponse`: `{ "id", "kbId", "title", "createdAt", "updatedAt" }`.
+`MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }`.
 
 ## Telemetry fields (required everywhere retrieval is logged)
 

@@ -1,8 +1,11 @@
 package com.ragkb.repository;
 
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.ragkb.chat.LlmMessage;
 import com.ragkb.dto.ChatCitation;
+import com.ragkb.dto.MessageResponse;
 
 /**
  * MySQL rag_meta access for chat_message and message_citation.
@@ -82,5 +86,45 @@ public class ChatMessageRepository {
                         rs.getString("content") == null ? "" : rs.getString("content")),
                 sessionId, limit);
         return messages;
+    }
+
+    public List<MessageResponse> findMessagesBySessionId(String sessionId) {
+        return mysqlJdbcTemplate.query(
+                "SELECT id, session_id, role, content, mode, created_at FROM chat_message "
+                        + "WHERE session_id = ? ORDER BY created_at ASC, id ASC",
+                (rs, rowNum) -> {
+                    MessageResponse row = new MessageResponse();
+                    row.setId(rs.getString("id"));
+                    row.setSessionId(rs.getString("session_id"));
+                    row.setRole(rs.getString("role"));
+                    row.setContent(rs.getString("content"));
+                    row.setMode(rs.getString("mode"));
+                    Timestamp created = rs.getTimestamp("created_at");
+                    row.setCreatedAt(created == null ? null : created.toLocalDateTime());
+                    return row;
+                },
+                sessionId);
+    }
+
+    public Map<String, List<ChatCitation>> findCitationsByMessageIds(List<String> messageIds) {
+        if (messageIds == null || messageIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(messageIds.size(), "?"));
+        String sql = "SELECT message_id, parent_id, chunk_index, doc_id, rank_no, score "
+                + "FROM message_citation WHERE message_id IN (" + placeholders + ") "
+                + "ORDER BY message_id ASC, rank_no ASC, id ASC";
+        Map<String, List<ChatCitation>> result = new LinkedHashMap<>();
+        mysqlJdbcTemplate.query(sql, rs -> {
+            String messageId = rs.getString("message_id");
+            result.computeIfAbsent(messageId, key -> new ArrayList<>())
+                    .add(new ChatCitation(
+                            rs.getString("parent_id"),
+                            rs.getInt("chunk_index"),
+                            rs.getString("doc_id"),
+                            rs.getInt("rank_no"),
+                            rs.getDouble("score")));
+        }, messageIds.toArray());
+        return result;
     }
 }

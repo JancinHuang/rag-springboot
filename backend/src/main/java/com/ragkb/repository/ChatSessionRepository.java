@@ -1,11 +1,14 @@
 package com.ragkb.repository;
 
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+
+import com.ragkb.dto.ConversationResponse;
 
 /**
  * MySQL rag_meta access for chat_session.
@@ -41,5 +44,32 @@ public class ChatSessionRepository {
     public int touch(String id) {
         return mysqlJdbcTemplate.update(
                 "UPDATE chat_session SET updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?", id);
+    }
+
+    public List<ConversationResponse> findAll(int limit, int offset) {
+        return mysqlJdbcTemplate.query(
+                "SELECT id, kb_id, title, created_at, updated_at FROM chat_session "
+                        + "ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+                (rs, rowNum) -> {
+                    ConversationResponse row = new ConversationResponse();
+                    row.setId(rs.getString("id"));
+                    row.setKbId(rs.getString("kb_id"));
+                    row.setTitle(rs.getString("title"));
+                    Timestamp created = rs.getTimestamp("created_at");
+                    Timestamp updated = rs.getTimestamp("updated_at");
+                    row.setCreatedAt(created == null ? null : created.toLocalDateTime());
+                    row.setUpdatedAt(updated == null ? null : updated.toLocalDateTime());
+                    return row;
+                },
+                limit, offset);
+    }
+
+    public long countAll() {
+        Long count = mysqlJdbcTemplate.queryForObject("SELECT COUNT(*) FROM chat_session", Long.class);
+        return count == null ? 0 : count;
+    }
+
+    public int deleteById(String id) {
+        return mysqlJdbcTemplate.update("DELETE FROM chat_session WHERE id = ?", id);
     }
 }
