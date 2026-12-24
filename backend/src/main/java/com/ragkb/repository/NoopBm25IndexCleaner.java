@@ -12,4 +12,9 @@ public class NoopBm25IndexCleaner implements Bm25IndexCleaner {
     public void removeByKbId(String kbId) {
         // No Lucene index exists yet; nothing to purge.
     }
+
+    @Override
+    public void removeByDocId(String docId) {
+        // No Lucene index exists yet; nothing to purge.
+    }
 }

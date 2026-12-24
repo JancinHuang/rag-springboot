@@ -41,7 +41,7 @@ Both services expose healthchecks and named volumes (`pgdata`, `mysqldata`). Con
 The design documents describe a Java-based RAG knowledge-base application; treat this as design intent, not existing code:
 
 - **Stack**: Spring Boot 3 (Java, local toolchain is Java 17 / Maven 3.9), Vue 3 frontend, MySQL for business metadata, PostgreSQL + pgvector for vector storage.
-- **Ingestion/retrieval pipeline**: document parsing (PDF/Word) → chunking → embeddings into pgvector; BM25 full-text retrieval (Lucene style); hybrid retrieval combining BM25 + dense vectors via RRF (Reciprocal Rank Fusion); optional Cross-encoder reranking (`RERANKER_URL`); answer generation via an LLM (`LLM_BASE_URL` / `LLM_API_KEY`).
+- **Ingestion/retrieval pipeline**: document parsing (PDF/Word) → chunking → embeddings into pgvector (`EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`; `placeholder` is local-dev only and eval must reject/mark it); BM25 full-text retrieval (Lucene style); hybrid retrieval combining BM25 + dense vectors via RRF (Reciprocal Rank Fusion); optional Cross-encoder reranking (`RERANKER_URL`); answer generation via an LLM (`LLM_BASE_URL` / `LLM_API_KEY`).
 - **Evaluation** (`eval/`): compare retrieval strategies — BM25, vector, BM25+vector+RRF, and +RRF+Cross-encoder — using Hit Rate@K and MRR (top-20 recall/fusion cutoff, top-5 rerank cutoff).
 
 ## Conventions

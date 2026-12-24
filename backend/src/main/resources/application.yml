@@ -37,6 +37,16 @@ app:
   bm25:
     # Local Lucene BM25 index directory (application property, not an env var).
     index-path: ./data/bm25-index
+  storage:
+    # Root directory for uploaded documents (application property, not an env var).
+    root: ./data/uploads
+  embedding:
+    # Embedding client settings (application properties, not env vars).
+    connect-timeout-ms: 5000
+    read-timeout-ms: 30000
+    max-retries: 2
+    retry-backoff-ms: 1000
+    batch-size: 16
 
 logging:
   level:

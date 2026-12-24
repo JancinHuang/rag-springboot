@@ -18,8 +18,10 @@ Monolithic, layered backend with a single-repo frontend hosting two UIs:
   - PostgreSQL `rag_kb` + pgvector — `parent_chunk` / `child_chunk` with `vector(1024)` (`DB_*` env vars).
   - Local Lucene index — BM25 keyword index owned by `backend/`; its directory is an application
     config property, not an environment variable (no new env vars are introduced).
-- **External**: LLM (`LLM_BASE_URL` / `LLM_API_KEY`), embeddings (`EMBEDDING_MODEL`),
-  reranker (`RERANKER_URL`).
+- **External**: LLM (`LLM_BASE_URL` / `LLM_API_KEY`), embeddings (`EMBEDDING_PROVIDER`,
+  `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`), reranker (`RERANKER_URL`).
+  `EMBEDDING_PROVIDER` accepts `placeholder` (local development only; eval rejects or marks
+  placeholder output `unverified`), `openai`, or `ollama`.
 
 ## 2. Core data flows
 

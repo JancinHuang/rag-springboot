@@ -13,8 +13,14 @@ endpoints or env vars without updating this file first.
 - Retrieval modes (enum, case-sensitive, never renamed):
   `VECTOR`, `BM25`, `HYBRID_RRF`, `HYBRID_RRF_RERANK`.
 - Configuration comes only from env vars already declared in `.env.example`:
-  `DB_*`, `MYSQL_*`, `LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `RERANKER_URL`.
+  `DB_*`, `MYSQL_*`, `LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`,
+  `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `RERANKER_URL`.
   Do not invent new env var names here without adding them to `.env.example` first.
+- `EMBEDDING_MODEL` must produce vectors of exactly 1024 dimensions to match `vector(1024)`.
+  `EMBEDDING_PROVIDER` accepts `placeholder` (local development only; evaluation must reject or
+  mark placeholder output `unverified`), `openai`, or `ollama`.
+- Error codes use HTTP status numbers; upload failures additionally use 413 (file too large,
+  max 100MB) and 415 (unsupported file type, only PDF/DOCX).
 - MySQL in local dev: connect as `root` with `MYSQL_PASSWORD` from `.env` (docker-compose only sets
   `MYSQL_ROOT_PASSWORD`; `.env.example` has `MYSQL_USER=root`). Backend datasource config must use
   these existing variable names — do not add new datasource env vars.
@@ -45,6 +51,9 @@ Knowledge base object: `{ "id", "name", "description", "documentCount", "created
 
 Document object: `{ "id", "kbId", "filename", "mimeType", "sizeBytes", "status", "errorMessage", "chunkCount", "createdAt" }`.
 `status` enum: `PENDING`, `PARSING`, `CHUNKING`, `EMBEDDING`, `READY`, `FAILED`.
+`chunkCount` is the number of child chunks (`child_chunk` rows) for the document.
+Upload returns `201` with the document in `PENDING`; parsing/chunking/embedding run asynchronously.
+Document lists are paginated with 1-based `page` (default 1) and `size` (default 20, max 100).
 
 ### Retrieval (used by chat and by `eval/`)
 

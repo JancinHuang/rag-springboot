@@ -32,4 +32,15 @@ public class PgChunkDeletionRepository {
         });
         return deleted == null ? 0 : deleted;
     }
+
+    public int deleteByDocId(String docId) {
+        Integer deleted = postgresTransactionTemplate.execute(status -> {
+            int children = postgresJdbcTemplate.update(
+                    "DELETE FROM child_chunk WHERE doc_id = ?", docId);
+            int parents = postgresJdbcTemplate.update(
+                    "DELETE FROM parent_chunk WHERE doc_id = ?", docId);
+            return children + parents;
+        });
+        return deleted == null ? 0 : deleted;
+    }
 }

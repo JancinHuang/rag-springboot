@@ -14,6 +14,10 @@ Thumbs.db
 target/
 *.log
 
+# Local runtime data (uploads, BM25 index)
+backend/data/
+data/
+
 # Node
 node_modules/
 dist/

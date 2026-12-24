@@ -7,4 +7,6 @@ package com.ragkb.repository;
 public interface Bm25IndexCleaner {
 
     void removeByKbId(String kbId);
+
+    void removeByDocId(String docId);
 }
