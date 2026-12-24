@@ -64,7 +64,7 @@ try {
 
     Push-Location $backend
     try {
-        & $mvn.CommandPath spring-boot:run
+        & mvn spring-boot:run
         $exitCode = $LASTEXITCODE
     } finally {
         Pop-Location
