@@ -1,0 +1,62 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+
+import AdminLayout from '@/layouts/AdminLayout.vue'
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    redirect: '/admin/knowledge-bases',
+  },
+  {
+    path: '/admin',
+    component: AdminLayout,
+    redirect: '/admin/knowledge-bases',
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: 'knowledge-bases',
+        name: 'KnowledgeBaseList',
+        component: () => import('@/views/admin/KnowledgeBaseList.vue'),
+        meta: { requiresAuth: true, title: '知识库' },
+      },
+      {
+        path: 'documents',
+        name: 'DocumentManage',
+        component: () => import('@/views/admin/DocumentManage.vue'),
+        meta: { requiresAuth: true, title: '文档管理' },
+      },
+      {
+        path: 'conversations',
+        name: 'ConversationList',
+        component: () => import('@/views/admin/ConversationList.vue'),
+        meta: { requiresAuth: true, title: '会话记录' },
+      },
+      {
+        path: 'retrieval',
+        name: 'RetrievalDebug',
+        component: () => import('@/views/admin/RetrievalDebug.vue'),
+        meta: { requiresAuth: true, title: '检索调试' },
+      },
+    ],
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/admin/knowledge-bases',
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+// Route guard hook: authentication is not implemented yet (the backend has no
+// auth endpoints), so `requiresAuth` is declarative only. When auth lands, add:
+//   if (to.meta.requiresAuth && !useAuthStore().isAuthenticated) return '/login'
+router.beforeEach((to, _from, next) => {
+  const title = to.meta.title as string | undefined
+  document.title = title ? `${title} | 智能知识库系统` : '智能知识库系统'
+  next()
+})
+
+export default router
