@@ -35,3 +35,9 @@ export function formatDateTime(value: string | null | undefined): string {
   const parsed = parseServerTime(value)
   return parsed ? parsed.format('YYYY-MM-DD HH:mm:ss') : '-'
 }
+
+/** Compact clock time "HH:mm"; the full timestamp belongs in a tooltip. */
+export function formatTime(value: string | null | undefined): string {
+  const parsed = parseServerTime(value)
+  return parsed ? parsed.format('HH:mm') : '-'
+}

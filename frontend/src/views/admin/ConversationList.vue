@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { DeleteIcon } from 'tdesign-icons-vue-next'
+import { ChatIcon, DeleteIcon, UserIcon } from 'tdesign-icons-vue-next'
 import {
   Button,
   Empty,
@@ -14,8 +14,8 @@ import { computed, onMounted } from 'vue'
 
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage, useKbStore } from '@/stores/kb'
-import type { ChatCitation } from '@/types/api'
-import { formatDateTime, fromNow } from '@/utils/datetime'
+import type { ChatCitation, MessageResponse } from '@/types/api'
+import { formatDateTime, formatTime, fromNow } from '@/utils/datetime'
 
 const conversationStore = useConversationStore()
 const kbStore = useKbStore()
@@ -60,6 +60,19 @@ function citationLabel(citation: ChatCitation): string {
 
 function citationTooltip(citation: ChatCitation): string {
   return `parentId: ${citation.parentId} · chunkIndex: ${citation.chunkIndex}`
+}
+
+/**
+ * Minimal plain-text cleanup for assistant output (no markdown dependency):
+ * strip `**` bold markers and turn "- " line bullets into "• ".
+ */
+function messageText(message: MessageResponse): string {
+  if (message.role === 'user') {
+    return message.content
+  }
+  return message.content
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/^(\s*)-\s+/gm, '$1• ')
 }
 
 onMounted(async () => {
@@ -169,7 +182,6 @@ onMounted(async () => {
 
         <template v-else>
           <header class="conv-stream__header">
-            <h2 class="conv-stream__title">{{ conversationStore.selected?.title }}</h2>
             <p class="conv-stream__meta">
               {{ conversationStore.selected ? kbName(conversationStore.selected.kbId) : '' }} ·
               {{ conversationStore.orderedMessages.length }} 条消息
@@ -192,29 +204,36 @@ onMounted(async () => {
             <div
               v-for="message in conversationStore.orderedMessages"
               :key="message.id"
-              class="conv-msg"
-              :class="message.role === 'user' ? 'conv-msg--user' : 'conv-msg--assistant'"
+              class="conv-msg-row"
+              :class="message.role === 'user' ? 'conv-msg-row--user' : 'conv-msg-row--assistant'"
             >
-              <div class="conv-msg__bubble">
-                <p class="conv-msg__content">{{ message.content }}</p>
-              </div>
-              <div class="conv-msg__meta">
-                <span>{{ formatDateTime(message.createdAt) }}</span>
-                <Tag v-if="message.role !== 'user' && message.mode" size="small" variant="light">
-                  {{ message.mode }}
-                </Tag>
-              </div>
-              <div
-                v-if="message.role !== 'user' && message.citations && message.citations.length"
-                class="conv-msg__citations"
-              >
-                <Tooltip
-                  v-for="citation in message.citations"
-                  :key="`${citation.parentId}#${citation.chunkIndex}-${citation.rank}`"
-                  :content="citationTooltip(citation)"
+              <span class="conv-msg__avatar">
+                <component :is="message.role === 'user' ? UserIcon : ChatIcon" />
+              </span>
+              <div class="conv-msg">
+                <div class="conv-msg__bubble">
+                  <p class="conv-msg__content">{{ messageText(message) }}</p>
+                </div>
+                <div class="conv-msg__meta">
+                  <Tooltip :content="formatDateTime(message.createdAt)">
+                    <span>{{ formatTime(message.createdAt) }}</span>
+                  </Tooltip>
+                  <Tag v-if="message.role !== 'user' && message.mode" size="small" variant="light">
+                    {{ message.mode }}
+                  </Tag>
+                </div>
+                <div
+                  v-if="message.role !== 'user' && message.citations && message.citations.length"
+                  class="conv-msg__citations"
                 >
-                  <Tag size="small" variant="light">{{ citationLabel(citation) }}</Tag>
-                </Tooltip>
+                  <Tooltip
+                    v-for="citation in message.citations"
+                    :key="`${citation.parentId}#${citation.chunkIndex}-${citation.rank}`"
+                    :content="citationTooltip(citation)"
+                  >
+                    <Tag size="small" variant="light">{{ citationLabel(citation) }}</Tag>
+                  </Tooltip>
+                </div>
               </div>
             </div>
           </div>
@@ -225,18 +244,20 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* One white card split into two columns (list + message stream). */
 .conv-layout {
   display: flex;
-  align-items: flex-start;
-  gap: 16px;
+  align-items: stretch;
+  border-radius: 8px;
+  background-color: var(--td-bg-color-container);
+  overflow: hidden;
 }
 
 .conv-list {
   flex: 0 0 320px;
   width: 320px;
   padding: 8px;
-  border-radius: 8px;
-  background-color: var(--td-bg-color-container);
+  border-right: 1px solid var(--td-component-stroke);
 }
 
 .conv-list__skeleton {
@@ -349,8 +370,6 @@ onMounted(async () => {
   min-width: 0;
   min-height: 480px;
   padding: 16px 20px;
-  border-radius: 8px;
-  background-color: var(--td-bg-color-container);
 }
 
 .conv-stream__state {
@@ -369,16 +388,8 @@ onMounted(async () => {
   border-bottom: 1px solid var(--td-component-stroke);
 }
 
-.conv-stream__title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 24px;
-  color: var(--td-text-color-primary);
-}
-
 .conv-stream__meta {
-  margin: 4px 0 0;
+  margin: 0;
   font-size: 12px;
   color: var(--td-text-color-secondary);
 }
@@ -389,37 +400,72 @@ onMounted(async () => {
   gap: 16px;
 }
 
+.conv-msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 72%;
+}
+
+.conv-msg-row--user {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+
+.conv-msg-row--assistant {
+  align-self: flex-start;
+}
+
+.conv-msg__avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 18px;
+}
+
+.conv-msg-row--user .conv-msg__avatar {
+  background-color: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+}
+
+.conv-msg-row--assistant .conv-msg__avatar {
+  background-color: var(--td-bg-color-container-hover);
+  color: var(--td-text-color-secondary);
+}
+
 .conv-msg {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: 78%;
+  min-width: 0;
 }
 
-.conv-msg--user {
-  align-self: flex-end;
+.conv-msg-row--user .conv-msg {
   align-items: flex-end;
 }
 
-.conv-msg--assistant {
-  align-self: flex-start;
+.conv-msg-row--assistant .conv-msg {
   align-items: flex-start;
 }
 
 .conv-msg__bubble {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: 10px;
   font-size: 14px;
   line-height: 22px;
 }
 
-.conv-msg--user .conv-msg__bubble {
+.conv-msg-row--user .conv-msg__bubble {
   background-color: var(--td-brand-color-light);
   color: var(--td-text-color-primary);
 }
 
-.conv-msg--assistant .conv-msg__bubble {
-  background-color: var(--td-bg-color-secondarycontainer);
+.conv-msg-row--assistant .conv-msg__bubble {
+  background-color: var(--td-bg-color-container-hover);
   color: var(--td-text-color-primary);
 }
 
@@ -441,6 +487,6 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 2px;
+  margin-top: 8px;
 }
 </style>
