@@ -34,6 +34,8 @@ Services defined in `docker-compose.yml`:
 | postgres | `pgvector/pgvector:pg16` | 5432       | `rag_kb`   | Vector store (embeddings)      |
 | mysql    | `mysql:8.0`            | 3306         | `rag_meta` | Relational metadata/MySQL      |
 
+**MySQL timezone caveat**: MySQL `DATETIME` columns store wall-clock time in the MySQL session's timezone, and the JDBC URL intentionally has no `serverTimezone` parameter; the driver interprets those values in the JVM's default timezone. On Windows the local MySQL server and the JVM are both UTC+8, so they match. If you switch to `docker-compose`, the `mysql:8.0` container defaults to UTC and `CURRENT_TIMESTAMP` writes UTC, which will read back 8 hours off under a UTC+8 JVM. Set `TZ=Asia/Shanghai` on the mysql service (or otherwise align the container timezone with the JVM) before relying on timestamps.
+
 Both services expose healthchecks and named volumes (`pgdata`, `mysqldata`). Connection settings are driven by `DB_*` / `MYSQL_*` env vars in `.env.example`; embedding/LLM settings (`EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, `RERANKER_URL`) are also passed through environment variables, not committed.
 
 ## Planned architecture (from `docs/`)
