@@ -46,7 +46,7 @@ app:
     read-timeout-ms: 30000
     max-retries: 2
     retry-backoff-ms: 1000
-    batch-size: 16
+    batch-size: 10
 
 logging:
   level:

@@ -12,7 +12,7 @@ public class EmbeddingProperties {
     private int readTimeoutMs = 30000;
     private int maxRetries = 2;
     private long retryBackoffMs = 1000;
-    private int batchSize = 16;
+    private int batchSize = 10;
 
     public int getConnectTimeoutMs() {
         return connectTimeoutMs;
