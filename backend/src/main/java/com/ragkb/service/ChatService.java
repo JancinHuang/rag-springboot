@@ -2,6 +2,7 @@ package com.ragkb.service;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,6 +19,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.ragkb.chat.LlmClient;
 import com.ragkb.chat.LlmException;
+import com.ragkb.chat.LlmMessage;
 import com.ragkb.chat.PromptBuilder;
 import com.ragkb.common.NotFoundException;
 import com.ragkb.common.RetrievalMode;
@@ -33,12 +35,16 @@ import com.ragkb.dto.RetrievalResponse;
 import com.ragkb.dto.RetrievalResult;
 import com.ragkb.dto.RetrievalSearchRequest;
 import com.ragkb.dto.RetrievalTelemetry;
+import com.ragkb.repository.ChatMessageRepository;
 import com.ragkb.repository.ChatSessionRepository;
 import com.ragkb.repository.KnowledgeBaseRepository;
+import com.ragkb.repository.RetrievalLogRepository;
 
 /**
- * Slice 4A: SSE streaming chat with retrieval and LLM streaming.
- * Event order: citations -> delta* -> done (or error). No message/citation/telemetry persistence yet.
+ * SSE streaming chat with retrieval and LLM streaming (slices 4A + 4B).
+ * Event order: citations -> delta* -> done (or error).
+ * Persistence: user message on accept; assistant message + citations on stream end;
+ * retrieval_log + items only on successful completion; all assistant-side writes are best-effort.
  */
 @Service
 public class ChatService {
@@ -49,20 +55,26 @@ public class ChatService {
 
     private final KnowledgeBaseRepository knowledgeBaseRepository;
     private final ChatSessionRepository chatSessionRepository;
+    private final ChatMessageRepository chatMessageRepository;
     private final RetrievalService retrievalService;
+    private final RetrievalLogRepository retrievalLogRepository;
     private final LlmClient llmClient;
     private final ChatProperties chatProperties;
     private final ThreadPoolTaskExecutor chatExecutor;
 
     public ChatService(KnowledgeBaseRepository knowledgeBaseRepository,
                        ChatSessionRepository chatSessionRepository,
+                       ChatMessageRepository chatMessageRepository,
                        RetrievalService retrievalService,
+                       RetrievalLogRepository retrievalLogRepository,
                        LlmClient llmClient,
                        ChatProperties chatProperties,
                        @Qualifier(AsyncConfig.CHAT_EXECUTOR) ThreadPoolTaskExecutor chatExecutor) {
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.chatSessionRepository = chatSessionRepository;
+        this.chatMessageRepository = chatMessageRepository;
         this.retrievalService = retrievalService;
+        this.retrievalLogRepository = retrievalLogRepository;
         this.llmClient = llmClient;
         this.chatProperties = chatProperties;
         this.chatExecutor = chatExecutor;
@@ -98,20 +110,23 @@ public class ChatService {
         }
 
         String sessionId = request.getSessionId() == null ? null : request.getSessionId().trim();
+        boolean newSession;
         if (sessionId == null || sessionId.isEmpty()) {
             sessionId = UUID.randomUUID().toString();
-            chatSessionRepository.insert(sessionId, kbId, buildTitle(question));
+            newSession = true;
         } else {
             Optional<String> sessionKbId = chatSessionRepository.findKbIdById(sessionId);
             if (sessionKbId.isEmpty() || !kbId.equals(sessionKbId.get())) {
                 throw new NotFoundException("Conversation not found: " + sessionId);
             }
+            newSession = false;
         }
 
         final String finalSessionId = sessionId;
         final String finalKbId = kbId;
         final String finalQuestion = question;
         final RetrievalMode finalMode = mode;
+        final boolean finalNewSession = newSession;
         SseEmitter emitter = new SseEmitter(chatProperties.getSseTimeoutMs());
         emitter.onTimeout(() -> {
             log.warn("Chat SSE timed out: sessionId={}", finalSessionId);
@@ -121,8 +136,8 @@ public class ChatService {
                 finalSessionId, describe(ex)));
 
         try {
-            chatExecutor.execute(() ->
-                    runStream(emitter, startNanos, finalSessionId, finalKbId, finalQuestion, finalMode));
+            chatExecutor.execute(() -> runStream(emitter, startNanos, finalSessionId, finalKbId,
+                    finalQuestion, finalMode, finalNewSession));
         } catch (TaskRejectedException ex) {
             log.warn("Chat executor rejected request: sessionId={}", finalSessionId);
             sendErrorQuietly(emitter, 503, "Chat executor queue is full");
@@ -132,8 +147,35 @@ public class ChatService {
     }
 
     private void runStream(SseEmitter emitter, long startNanos, String sessionId,
-                           String kbId, String question, RetrievalMode mode) {
+                           String kbId, String question, RetrievalMode mode, boolean newSession) {
+        String userMessageId = UUID.randomUUID().toString();
+        String assistantMessageId = UUID.randomUUID().toString();
+        List<ChatCitation> citations = new ArrayList<>();
+        StringBuilder answer = new StringBuilder();
+        long[] firstDeltaNanos = {-1L};
+        long recallMs = 0L;
+        long rerankMs = 0L;
+        boolean userTurnPersisted = false;
         try {
+            // Load prior history before inserting the current user message, then persist the turn.
+            List<LlmMessage> history;
+            try {
+                history = newSession
+                        ? Collections.emptyList()
+                        : chatMessageRepository.findRecentMessages(sessionId, chatProperties.getHistoryMessages());
+                if (newSession) {
+                    chatSessionRepository.insert(sessionId, kbId, buildTitle(question));
+                }
+                chatMessageRepository.insert(userMessageId, sessionId, "user", question, mode.name());
+                chatSessionRepository.touch(sessionId);
+                userTurnPersisted = true;
+            } catch (Exception ex) {
+                log.error("Failed to persist user turn: sessionId={}: {}", sessionId, describe(ex));
+                sendErrorQuietly(emitter, 500, "Failed to save conversation: " + describe(ex));
+                completeQuietly(emitter);
+                return;
+            }
+
             if (!llmClient.isConfigured()) {
                 throw new LlmException(503,
                         "LLM is not configured: set LLM_MODEL, LLM_BASE_URL and LLM_API_KEY");
@@ -146,9 +188,9 @@ public class ChatService {
             retrievalRequest.setTopK(RetrievalService.DEFAULT_TOP_K);
             retrievalRequest.setRerankTopN(RetrievalService.DEFAULT_RERANK_TOP_N);
             RetrievalResponse retrieval = retrievalService.searchRetrievalOnly(retrievalRequest);
+            recallMs = retrieval.getTelemetry().getRecallMs();
+            rerankMs = retrieval.getTelemetry().getRerankMs();
 
-            String assistantMessageId = UUID.randomUUID().toString();
-            List<ChatCitation> citations = new ArrayList<>();
             for (RetrievalResult result : retrieval.getResults()) {
                 citations.add(new ChatCitation(
                         result.getParentId(),
@@ -162,9 +204,7 @@ public class ChatService {
 
             String systemPrompt = PromptBuilder.systemPrompt();
             String userPrompt = PromptBuilder.userPrompt(question, retrieval.getResults());
-            long[] firstDeltaNanos = {-1L};
-            StringBuilder answer = new StringBuilder();
-            llmClient.streamCompletion(systemPrompt, userPrompt, text -> {
+            llmClient.streamCompletion(systemPrompt, history, userPrompt, text -> {
                 if (firstDeltaNanos[0] < 0) {
                     firstDeltaNanos[0] = System.nanoTime();
                 }
@@ -172,15 +212,19 @@ public class ChatService {
                 sendEvent(emitter, "delta", new ChatDeltaEvent(text));
             });
 
+            // Success path: persist assistant message + citations, then retrieval telemetry.
+            persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
             long totalMs = elapsedMs(startNanos);
             long ttftMs = firstDeltaNanos[0] < 0 ? 0L
                     : TimeUnit.NANOSECONDS.toMillis(firstDeltaNanos[0] - startNanos);
-            RetrievalTelemetry retrievalTelemetry = retrieval.getTelemetry();
-            RetrievalTelemetry chatTelemetry = new RetrievalTelemetry(
-                    retrievalTelemetry.getRecallMs(),
-                    retrievalTelemetry.getRerankMs(),
-                    ttftMs,
-                    totalMs);
+            try {
+                retrievalLogRepository.save(kbId, assistantMessageId, mode, question,
+                        recallMs, rerankMs, ttftMs, totalMs, retrieval.getResults());
+            } catch (Exception ex) {
+                log.error("Failed to persist chat retrieval telemetry: sessionId={}, messageId={}: {}",
+                        sessionId, assistantMessageId, describe(ex));
+            }
+            RetrievalTelemetry chatTelemetry = new RetrievalTelemetry(recallMs, rerankMs, ttftMs, totalMs);
             sendEvent(emitter, "done",
                     new ChatDoneEvent(sessionId, assistantMessageId, chatTelemetry));
             completeQuietly(emitter);
@@ -190,16 +234,36 @@ public class ChatService {
                     chatTelemetry.getTtftMs(), chatTelemetry.getTotalMs());
         } catch (ClientDisconnectedException ex) {
             log.info("Chat client disconnected: sessionId={}", sessionId);
+            if (userTurnPersisted) {
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
+            }
             completeQuietly(emitter);
         } catch (LlmException ex) {
             log.warn("Chat stream failed: sessionId={}, code={}, message={}",
                     sessionId, ex.getCode(), ex.getMessage());
+            if (userTurnPersisted) {
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
+            }
             sendErrorQuietly(emitter, ex.getCode(), ex.getMessage());
             completeQuietly(emitter);
         } catch (Exception ex) {
             log.error("Chat stream error: sessionId={}: {}", sessionId, describe(ex));
+            if (userTurnPersisted) {
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
+            }
             sendErrorQuietly(emitter, 500, describe(ex));
             completeQuietly(emitter);
+        }
+    }
+
+    private void persistAssistantQuietly(String sessionId, String assistantMessageId, String content,
+                                         RetrievalMode mode, List<ChatCitation> citations) {
+        try {
+            chatMessageRepository.insertAssistantWithCitations(
+                    assistantMessageId, sessionId, content, mode.name(), citations);
+        } catch (Exception ex) {
+            log.error("Failed to persist assistant turn/citations: sessionId={}, messageId={}: {}",
+                    sessionId, assistantMessageId, describe(ex));
         }
     }
 

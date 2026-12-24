@@ -11,6 +11,8 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.List;
 import java.util.function.Consumer;
 
 import org.slf4j.Logger;
@@ -59,15 +61,24 @@ public class LlmClient {
     }
 
     /**
-     * Streams a chat completion and invokes onDelta for every non-empty content fragment.
-     * Throws LlmException on configuration/HTTP/timeout/IO failures.
+     * Streams a chat completion without prior history.
      */
     public void streamCompletion(String systemPrompt, String userPrompt, Consumer<String> onDelta) {
+        streamCompletion(systemPrompt, Collections.emptyList(), userPrompt, onDelta);
+    }
+
+    /**
+     * Streams a chat completion (system prompt, prior history messages, current user prompt)
+     * and invokes onDelta for every non-empty content fragment.
+     * Throws LlmException on configuration/HTTP/timeout/IO failures.
+     */
+    public void streamCompletion(String systemPrompt, List<LlmMessage> history, String userPrompt,
+                                 Consumer<String> onDelta) {
         if (!isConfigured()) {
             throw new LlmException(503, "LLM is not configured: set LLM_MODEL, LLM_BASE_URL and LLM_API_KEY");
         }
         String endpoint = baseUrl.replaceAll("/+$", "") + "/chat/completions";
-        String body = buildRequestJson(systemPrompt, userPrompt);
+        String body = buildRequestJson(systemPrompt, history, userPrompt);
         HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
                 .timeout(Duration.ofMillis(properties.getResponseTimeoutMs()))
                 .header("Content-Type", "application/json")
@@ -155,7 +166,7 @@ public class LlmClient {
         }
     }
 
-    private String buildRequestJson(String systemPrompt, String userPrompt) {
+    private String buildRequestJson(String systemPrompt, List<LlmMessage> history, String userPrompt) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", model);
         root.put("stream", true);
@@ -165,6 +176,16 @@ public class LlmClient {
         ObjectNode system = messages.addObject();
         system.put("role", "system");
         system.put("content", systemPrompt == null ? "" : systemPrompt);
+        if (history != null) {
+            for (LlmMessage message : history) {
+                if (message == null) {
+                    continue;
+                }
+                ObjectNode historyNode = messages.addObject();
+                historyNode.put("role", message.getRole() == null ? "user" : message.getRole());
+                historyNode.put("content", message.getContent() == null ? "" : message.getContent());
+            }
+        }
         ObjectNode user = messages.addObject();
         user.put("role", "user");
         user.put("content", userPrompt == null ? "" : userPrompt);

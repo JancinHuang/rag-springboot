@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class ChatProperties {
 
     private long sseTimeoutMs = 120000;
+    private int historyMessages = 6;
 
     public long getSseTimeoutMs() {
         return sseTimeoutMs;
@@ -16,5 +17,13 @@ public class ChatProperties {
 
     public void setSseTimeoutMs(long sseTimeoutMs) {
         this.sseTimeoutMs = sseTimeoutMs;
+    }
+
+    public int getHistoryMessages() {
+        return historyMessages;
+    }
+
+    public void setHistoryMessages(int historyMessages) {
+        this.historyMessages = historyMessages;
     }
 }

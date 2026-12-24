@@ -32,7 +32,7 @@ public class RetrievalLogRepository {
         this.mysqlTransactionTemplate = mysqlTransactionTemplate;
     }
 
-    public void save(String kbId, RetrievalMode mode, String queryText,
+    public void save(String kbId, String messageId, RetrievalMode mode, String queryText,
                      long recallMs, long rerankMs, long ttftMs, long totalMs,
                      List<RetrievalResult> results) {
         mysqlTransactionTemplate.executeWithoutResult(status -> {
@@ -41,15 +41,20 @@ public class RetrievalLogRepository {
                 PreparedStatement ps = connection.prepareStatement(
                         "INSERT INTO retrieval_log (kb_id, message_id, mode, query_text, "
                                 + "recall_ms, rerank_ms, ttft_ms, total_ms) "
-                                + "VALUES (?, NULL, ?, ?, ?, ?, ?, ?)",
+                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         Statement.RETURN_GENERATED_KEYS);
                 ps.setString(1, kbId);
-                ps.setString(2, mode.name());
-                ps.setString(3, queryText);
-                ps.setLong(4, recallMs);
-                ps.setLong(5, rerankMs);
-                ps.setLong(6, ttftMs);
-                ps.setLong(7, totalMs);
+                if (messageId == null) {
+                    ps.setNull(2, java.sql.Types.VARCHAR);
+                } else {
+                    ps.setString(2, messageId);
+                }
+                ps.setString(3, mode.name());
+                ps.setString(4, queryText);
+                ps.setLong(5, recallMs);
+                ps.setLong(6, rerankMs);
+                ps.setLong(7, ttftMs);
+                ps.setLong(8, totalMs);
                 return ps;
             }, keyHolder);
             Number key = keyHolder.getKey();

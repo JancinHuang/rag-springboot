@@ -37,4 +37,9 @@ public class ChatSessionRepository {
                 "INSERT INTO chat_session (id, kb_id, title) VALUES (?, ?, ?)",
                 id, kbId, title);
     }
+
+    public int touch(String id) {
+        return mysqlJdbcTemplate.update(
+                "UPDATE chat_session SET updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?", id);
+    }
 }

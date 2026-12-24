@@ -50,6 +50,8 @@ app:
   chat:
     # SSE emitter timeout for /api/v1/chat/stream (application property, not an env var).
     sse-timeout-ms: 120000
+    # Number of recent chat messages injected into the LLM prompt for the same session.
+    history-messages: 6
   llm:
     # OpenAI-compatible chat completion settings (application properties, not env vars).
     connect-timeout-ms: 5000

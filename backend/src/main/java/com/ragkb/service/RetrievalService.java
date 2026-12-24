@@ -159,7 +159,7 @@ public class RetrievalService {
         // Best-effort telemetry persistence: a DB failure must not break the retrieval response.
         if (persistTelemetry) {
             try {
-                retrievalLogRepository.save(kbId, mode, query, recallMs, rerankMs, 0L, totalMs, results);
+                retrievalLogRepository.save(kbId, null, mode, query, recallMs, rerankMs, 0L, totalMs, results);
             } catch (Exception ex) {
                 log.error("Failed to persist retrieval telemetry for kbId={}, mode={}: {}",
                         kbId, mode, describe(ex));
