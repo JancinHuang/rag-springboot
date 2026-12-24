@@ -8,6 +8,26 @@ const routes: RouteRecordRaw[] = [
     redirect: '/admin/knowledge-bases',
   },
   {
+    path: '/chat',
+    component: () => import('@/layouts/ChatLayout.vue'),
+    meta: { title: '对话' },
+    children: [
+      {
+        path: '',
+        name: 'ChatView',
+        component: () => import('@/views/chat/ChatView.vue'),
+        meta: { title: '对话' },
+      },
+      {
+        // Reserved for 5C: opening a specific conversation in the chat UI.
+        path: ':sessionId',
+        name: 'ChatSession',
+        component: () => import('@/views/chat/ChatView.vue'),
+        meta: { title: '对话' },
+      },
+    ],
+  },
+  {
     path: '/admin',
     component: AdminLayout,
     redirect: '/admin/knowledge-bases',
