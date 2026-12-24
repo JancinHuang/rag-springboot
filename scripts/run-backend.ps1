@@ -1,8 +1,9 @@
 # scripts/run-backend.ps1
-# Loads the 10 datasource variables (required) plus the 4 embedding variables and RERANKER_URL
-# (optional, may be empty: embedding falls back to placeholder mode, reranker falls back to
-# HYBRID_RRF) from <repo-root>/.env into this process as environment variables, then starts the
-# backend with `mvn spring-boot:run`.
+# Loads the 10 datasource variables (required) plus the 4 embedding variables, RERANKER_URL and
+# the LLM variables (LLM_MODEL, LLM_BASE_URL, LLM_API_KEY; optional, may be empty: embedding
+# falls back to placeholder mode, reranker falls back to HYBRID_RRF, empty LLM config means
+# chat streaming is unavailable) from <repo-root>/.env into this process as environment
+# variables, then starts the backend with `mvn spring-boot:run`.
 # Never prints secret values and never stores them in the script.
 [CmdletBinding()]
 param()
@@ -26,7 +27,10 @@ $embedding = @(
 # Optional reranker endpoint; empty/unset means rerank requests fall back to HYBRID_RRF.
 $reranker = @('RERANKER_URL')
 
-$optional = $embedding + $reranker
+# Optional chat LLM settings; empty/unset means chat streaming is unavailable.
+$llm = @('LLM_MODEL', 'LLM_BASE_URL', 'LLM_API_KEY')
+
+$optional = $embedding + $reranker + $llm
 $allowed = $required + $optional
 
 if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
