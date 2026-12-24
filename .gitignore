@@ -1,0 +1,19 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+
+# Env & secrets
+.env
+*.local
+
+# Java / Maven / Gradle
+target/
+*.log
+
+# Node
+node_modules/
+dist/
