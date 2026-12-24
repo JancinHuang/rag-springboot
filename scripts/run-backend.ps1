@@ -1,7 +1,8 @@
 # scripts/run-backend.ps1
-# Loads the 10 datasource variables (required) plus the 4 embedding variables (optional, may be
-# empty for placeholder mode) from <repo-root>/.env into this process as environment variables,
-# then starts the backend with `mvn spring-boot:run`.
+# Loads the 10 datasource variables (required) plus the 4 embedding variables and RERANKER_URL
+# (optional, may be empty: embedding falls back to placeholder mode, reranker falls back to
+# HYBRID_RRF) from <repo-root>/.env into this process as environment variables, then starts the
+# backend with `mvn spring-boot:run`.
 # Never prints secret values and never stores them in the script.
 [CmdletBinding()]
 param()
@@ -22,7 +23,11 @@ $embedding = @(
     'EMBEDDING_PROVIDER', 'EMBEDDING_BASE_URL', 'EMBEDDING_API_KEY', 'EMBEDDING_MODEL'
 )
 
-$allowed = $required + $embedding
+# Optional reranker endpoint; empty/unset means rerank requests fall back to HYBRID_RRF.
+$reranker = @('RERANKER_URL')
+
+$optional = $embedding + $reranker
+$allowed = $required + $optional
 
 if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
     Write-Error "Missing $envFile. Copy .env.example to .env and fill in the datasource values first."
@@ -69,19 +74,19 @@ try {
     }
     Write-Host ("Loaded {0} datasource variable(s) from .env: {1}" -f $required.Count, ($required -join ', '))
 
-    # Embedding variables are optional and may be empty (placeholder mode): inject only non-empty values.
-    $embeddingLoaded = @()
-    foreach ($key in $embedding) {
+    # Embedding and reranker variables are optional and may be empty: inject only non-empty values.
+    $optionalLoaded = @()
+    foreach ($key in $optional) {
         if ($loaded.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace($loaded[$key])) {
             Set-Item -Path "Env:$key" -Value $loaded[$key]
             $injected += $key
-            $embeddingLoaded += $key
+            $optionalLoaded += $key
         }
     }
-    if ($embeddingLoaded.Count -gt 0) {
-        Write-Host ("Loaded {0} embedding variable(s) from .env: {1}" -f $embeddingLoaded.Count, ($embeddingLoaded -join ', '))
+    if ($optionalLoaded.Count -gt 0) {
+        Write-Host ("Loaded {0} optional variable(s) from .env: {1}" -f $optionalLoaded.Count, ($optionalLoaded -join ', '))
     } else {
-        Write-Host "No embedding variables set in .env (placeholder default applies)"
+        Write-Host "No embedding/reranker variables set in .env (placeholder and HYBRID_RRF fallback apply)"
     }
 
     Push-Location $backend

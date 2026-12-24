@@ -48,7 +48,7 @@ The design documents describe a Java-based RAG knowledge-base application; treat
 
 - `.env` and `*.local` are gitignored; keep credentials out of tracked files.
 - Local dev MySQL: connect as `root` with `MYSQL_PASSWORD` from `.env` (matches `docker-compose.yml`, which only sets `MYSQL_ROOT_PASSWORD`). `MYSQL_USER` in `.env.example` is `root` too — do not add new env vars for datasource config; reuse `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DB`, `MYSQL_USER`, `MYSQL_PASSWORD`.
-- `scripts/run-backend.ps1` loads the 10 datasource variables (`DB_*`, `MYSQL_*`, all required non-empty) plus the 4 optional embedding variables (`EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, may be empty for placeholder mode) from `.env`, injects them into the child process, never prints values, and removes them in `finally`.
+- `scripts/run-backend.ps1` loads the 10 datasource variables (`DB_*`, `MYSQL_*`, all required non-empty) plus the 4 optional embedding variables (`EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, may be empty for placeholder mode) and 1 optional reranker variable (`RERANKER_URL`, empty means rerank falls back to `HYBRID_RRF`) from `.env`, injects them into the child process, never prints values, and removes them in `finally`.
 - Directories are laid out by role: `backend/` (Spring Boot service), `frontend/` (Vue 3 app), `eval/` (retrieval benchmarks), `scripts/` (dev/ops helpers). Keep new code in the matching directory.
 
 ## Working rules for lightweight models (deepseek-flash)
