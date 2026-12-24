@@ -15,6 +15,9 @@ endpoints or env vars without updating this file first.
 - Configuration comes only from env vars already declared in `.env.example`:
   `DB_*`, `MYSQL_*`, `LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `RERANKER_URL`.
   Do not invent new env var names here without adding them to `.env.example` first.
+- MySQL in local dev: connect as `root` with `MYSQL_PASSWORD` from `.env` (docker-compose only sets
+  `MYSQL_ROOT_PASSWORD`; `.env.example` has `MYSQL_USER=root`). Backend datasource config must use
+  these existing variable names — do not add new datasource env vars.
 
 ## Resources
 
@@ -26,7 +29,7 @@ endpoints or env vars without updating this file first.
 | POST | `/api/v1/knowledge-bases` | Create: `{ "name": string, "description": string }` |
 | GET | `/api/v1/knowledge-bases/{kbId}` | Get one |
 | PUT | `/api/v1/knowledge-bases/{kbId}` | Update `{ "name"?, "description"? }` |
-| DELETE | `/api/v1/knowledge-bases/{kbId}` | Delete KB and its documents/chunks |
+| DELETE | `/api/v1/knowledge-bases/{kbId}` | Delete KB and its documents/chunks. Cross-DB delete order is fixed (MySQL and PostgreSQL cannot cascade across databases): (1) delete PostgreSQL `rag_kb` rows (`child_chunk` → `parent_chunk`), (2) purge the KB's entries from the local BM25 index, (3) delete MySQL `rag_meta` metadata last |
 
 Knowledge base object: `{ "id", "name", "description", "documentCount", "createdAt", "updatedAt" }`.
 
@@ -37,7 +40,7 @@ Knowledge base object: `{ "id", "name", "description", "documentCount", "created
 | GET | `/api/v1/knowledge-bases/{kbId}/documents` | List documents (paginated: `page`, `size`) |
 | POST | `/api/v1/knowledge-bases/{kbId}/documents` | Upload `multipart/form-data` field `file` (PDF / Word) |
 | GET | `/api/v1/documents/{docId}` | Document metadata + parse/chunk status |
-| DELETE | `/api/v1/documents/{docId}` | Delete document, its chunks, and index entries |
+| DELETE | `/api/v1/documents/{docId}` | Delete document, its chunks, and index entries. Fixed cross-DB order: (1) delete PostgreSQL `rag_kb` (`child_chunk` → `parent_chunk`) for the document, (2) remove the document's entries from the local BM25 index, (3) delete MySQL `rag_meta` document metadata last |
 | GET | `/api/v1/documents/{docId}/chunks` | List parent chunks with child chunk counts |
 
 Document object: `{ "id", "kbId", "filename", "mimeType", "sizeBytes", "status", "errorMessage", "chunkCount", "createdAt" }`.
@@ -126,4 +129,5 @@ Event order:
 ## Telemetry fields (required everywhere retrieval is logged)
 
 `recall_ms` (vector + BM25 recall + RRF fusion), `rerank_ms` (Cross-encoder), `ttft_ms` (streaming answer only), `total_ms` (whole request).
-Retrieval logs must also persist `parent_id` and `chunk_index` for every citation.
+Retrieval logs must also persist `parent_id` and `chunk_index` for every citation; per-result rows
+are stored in MySQL `retrieval_log_item` (linked to `retrieval_log.id`, `ON DELETE CASCADE`).

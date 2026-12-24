@@ -42,11 +42,12 @@ The design documents describe a Java-based RAG knowledge-base application; treat
 
 - **Stack**: Spring Boot 3 (Java, local toolchain is Java 17 / Maven 3.9), Vue 3 frontend, MySQL for business metadata, PostgreSQL + pgvector for vector storage.
 - **Ingestion/retrieval pipeline**: document parsing (PDF/Word) → chunking → embeddings into pgvector; BM25 full-text retrieval (Lucene style); hybrid retrieval combining BM25 + dense vectors via RRF (Reciprocal Rank Fusion); optional Cross-encoder reranking (`RERANKER_URL`); answer generation via an LLM (`LLM_BASE_URL` / `LLM_API_KEY`).
-- **Evaluation** (`eval/`): compare retrieval strategies — BM25, vector, BM25+vector+RRF, and +RRF+Cross-encoder — using Hit Rate@K (with top-20 / top-20 style cutoffs).
+- **Evaluation** (`eval/`): compare retrieval strategies — BM25, vector, BM25+vector+RRF, and +RRF+Cross-encoder — using Hit Rate@K and MRR (top-20 recall/fusion cutoff, top-5 rerank cutoff).
 
 ## Conventions
 
 - `.env` and `*.local` are gitignored; keep credentials out of tracked files.
+- Local dev MySQL: connect as `root` with `MYSQL_PASSWORD` from `.env` (matches `docker-compose.yml`, which only sets `MYSQL_ROOT_PASSWORD`). `MYSQL_USER` in `.env.example` is `root` too — do not add new env vars for datasource config; reuse `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DB`, `MYSQL_USER`, `MYSQL_PASSWORD`.
 - Directories are laid out by role: `backend/` (Spring Boot service), `frontend/` (Vue 3 app), `eval/` (retrieval benchmarks), `scripts/` (dev/ops helpers). Keep new code in the matching directory.
 
 ## Working rules for lightweight models (deepseek-flash)

@@ -47,8 +47,12 @@ exact config (seed, chunk sizes, RRF k, topK, rerankTopN, model names, dataset f
 
 ## Reproducibility rules
 
-- Record experiment configs and seeds in the run output (e.g. `eval/results/<run-id>/config.json`)
-  so every thesis table and chart can be regenerated from a run directory.
+- All experiment outputs live under `eval/results/<run-id>/` (this path is the single standard;
+  do not write results elsewhere).
+- Each run directory must contain `eval/results/<run-id>/config.json` recording at least:
+  `embeddingModel`, `embeddingDim`, `rrfK`, `topK`, `rerankTopN`, `seed` (plus chunk sizes, reranker
+  model/URL, dataset file hash, and per-mode metrics), so every thesis table and chart can be
+  regenerated from the run directory.
 - Use a fixed seed (default `42`) for any sampling or non-deterministic step; log it in `config.json`.
 - Do not delete migrations or overwrite previous result directories; create a new run directory per experiment.
 - Verification: after any change to retrieval, rerun the eval and report the exact commands and pass/fail output.

@@ -8,6 +8,14 @@
 -- NOTE: embedding dimension below is 1024 as a v0 placeholder; it MUST match the
 -- EMBEDDING_MODEL selected in .env. Changing it requires a migration; never edit
 -- this file ad hoc — update it and add a migration together.
+--
+-- CROSS-DATABASE DELETE ORDER (MySQL and PostgreSQL cannot cascade across databases,
+-- so the application layer must always delete in this fixed order):
+--   1) PostgreSQL rag_kb: delete child_chunk then parent_chunk (for the doc / kb)
+--   2) Local BM25 index: remove the doc's entries from the Lucene index
+--   3) MySQL rag_meta: delete document / knowledge_base metadata last
+--      (cascades to chat_session, chat_message, message_citation, retrieval_log
+--       and retrieval_log_item where applicable)
 -- ============================================================================
 
 
@@ -94,6 +102,21 @@ CREATE TABLE IF NOT EXISTS retrieval_log (
     created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     KEY idx_retrieval_log_kb (kb_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Per-result citation detail for a retrieval log entry: mirrors the citations
+-- returned by /api/v1/retrieval/search and /api/v1/chat/stream (parent_id + chunk_index).
+CREATE TABLE IF NOT EXISTS retrieval_log_item (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    log_id        BIGINT       NOT NULL,
+    parent_id     CHAR(36)     NOT NULL,
+    chunk_index   INT          NOT NULL,
+    doc_id        CHAR(36)     NOT NULL,
+    rank_no       INT          NOT NULL,
+    score         DOUBLE       NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_retrieval_log_item_log (log_id, rank_no),
+    CONSTRAINT fk_retrieval_log_item_log FOREIGN KEY (log_id) REFERENCES retrieval_log (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 
