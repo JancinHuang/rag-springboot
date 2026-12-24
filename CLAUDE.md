@@ -34,7 +34,7 @@ Services defined in `docker-compose.yml`:
 | postgres | `pgvector/pgvector:pg16` | 5432       | `rag_kb`   | Vector store (embeddings)      |
 | mysql    | `mysql:8.0`            | 3306         | `rag_meta` | Relational metadata/MySQL      |
 
-Both services expose healthchecks and named volumes (`pgdata`, `mysqldata`). Connection settings are driven by `DB_*` / `MYSQL_*` env vars in `.env.example`; LLM settings (`LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `RERANKER_URL`) are also passed through environment variables, not committed.
+Both services expose healthchecks and named volumes (`pgdata`, `mysqldata`). Connection settings are driven by `DB_*` / `MYSQL_*` env vars in `.env.example`; embedding/LLM settings (`EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, `RERANKER_URL`) are also passed through environment variables, not committed.
 
 ## Planned architecture (from `docs/`)
 
@@ -48,6 +48,7 @@ The design documents describe a Java-based RAG knowledge-base application; treat
 
 - `.env` and `*.local` are gitignored; keep credentials out of tracked files.
 - Local dev MySQL: connect as `root` with `MYSQL_PASSWORD` from `.env` (matches `docker-compose.yml`, which only sets `MYSQL_ROOT_PASSWORD`). `MYSQL_USER` in `.env.example` is `root` too — do not add new env vars for datasource config; reuse `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DB`, `MYSQL_USER`, `MYSQL_PASSWORD`.
+- `scripts/run-backend.ps1` loads the 10 datasource variables (`DB_*`, `MYSQL_*`, all required non-empty) plus the 4 optional embedding variables (`EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, may be empty for placeholder mode) from `.env`, injects them into the child process, never prints values, and removes them in `finally`.
 - Directories are laid out by role: `backend/` (Spring Boot service), `frontend/` (Vue 3 app), `eval/` (retrieval benchmarks), `scripts/` (dev/ops helpers). Keep new code in the matching directory.
 
 ## Working rules for lightweight models (deepseek-flash)
