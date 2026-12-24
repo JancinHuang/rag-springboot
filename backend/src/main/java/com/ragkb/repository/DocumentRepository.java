@@ -84,7 +84,7 @@ public class DocumentRepository {
 
     public int markFailed(String id, String errorMessage) {
         return mysqlJdbcTemplate.update(
-                "UPDATE document SET status = ?, error_message = ? WHERE id = ?",
+                "UPDATE document SET status = ?, error_message = ?, chunk_count = 0 WHERE id = ?",
                 STATUS_FAILED, errorMessage, id);
     }
 

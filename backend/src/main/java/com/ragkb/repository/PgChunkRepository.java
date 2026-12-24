@@ -11,6 +11,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.pgvector.PGvector;
+import com.ragkb.dto.ChildChunkIndexRow;
 import com.ragkb.dto.DocumentChunkResponse;
 import com.ragkb.ingest.TextChunker;
 
@@ -73,6 +75,52 @@ public class PgChunkRepository {
         return count == null ? 0 : count;
     }
 
+    public long countUnembeddedChildren(String docId) {
+        Long count = postgresJdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM child_chunk WHERE doc_id = ? AND embedding IS NULL", Long.class, docId);
+        return count == null ? 0 : count;
+    }
+
+    public List<ChildChunkRef> findUnembeddedChildren(String docId, int limit) {
+        return postgresJdbcTemplate.query(
+                "SELECT id, content FROM child_chunk WHERE doc_id = ? AND embedding IS NULL "
+                        + "ORDER BY parent_id, chunk_index LIMIT ?",
+                (rs, rowNum) -> new ChildChunkRef(rs.getString("id"), rs.getString("content")),
+                docId, limit);
+    }
+
+    /**
+     * Writes embeddings for the given child chunks inside one PostgreSQL transaction.
+     * Only rows whose embedding is still NULL are updated (idempotent, never overwrites).
+     */
+    public void updateEmbeddings(List<String> childIds, List<float[]> vectors) {
+        postgresTransactionTemplate.executeWithoutResult(status -> {
+            List<Object[]> rows = new ArrayList<>(childIds.size());
+            for (int i = 0; i < childIds.size(); i++) {
+                rows.add(new Object[]{new PGvector(vectors.get(i)), childIds.get(i)});
+            }
+            postgresJdbcTemplate.batchUpdate(
+                    "UPDATE child_chunk SET embedding = ? WHERE id = ? AND embedding IS NULL", rows);
+        });
+    }
+
+    public List<ChildChunkIndexRow> findChildChunksForIndex(String docId) {
+        return postgresJdbcTemplate.query(
+                "SELECT id, kb_id, doc_id, parent_id, chunk_index, content "
+                        + "FROM child_chunk WHERE doc_id = ? ORDER BY parent_id, chunk_index",
+                (rs, rowNum) -> {
+                    ChildChunkIndexRow row = new ChildChunkIndexRow();
+                    row.setId(rs.getString("id"));
+                    row.setKbId(rs.getString("kb_id"));
+                    row.setDocId(rs.getString("doc_id"));
+                    row.setParentId(rs.getString("parent_id"));
+                    row.setChunkIndex(rs.getInt("chunk_index"));
+                    row.setContent(rs.getString("content"));
+                    return row;
+                },
+                docId);
+    }
+
     public List<DocumentChunkResponse> findParentChunksWithChildCount(String docId) {
         return postgresJdbcTemplate.query(
                 "SELECT p.id, p.parent_index, p.content, p.char_start, p.char_end, "
@@ -90,5 +138,23 @@ public class PgChunkRepository {
         row.setCharEnd((Integer) rs.getObject("char_end"));
         row.setChildCount(rs.getLong("child_count"));
         return row;
+    }
+
+    public static class ChildChunkRef {
+        private final String id;
+        private final String content;
+
+        public ChildChunkRef(String id, String content) {
+            this.id = id;
+            this.content = content;
+        }
+
+        public String getId() {
+            return id;
+        }
+
+        public String getContent() {
+            return content;
+        }
     }
 }

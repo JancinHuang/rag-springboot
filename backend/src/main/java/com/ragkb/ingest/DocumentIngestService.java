@@ -3,6 +3,7 @@ package com.ragkb.ingest;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -12,15 +13,22 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.ragkb.config.AsyncConfig;
+import com.ragkb.config.EmbeddingProperties;
 import com.ragkb.config.StorageProperties;
+import com.ragkb.dto.ChildChunkIndexRow;
 import com.ragkb.dto.DocumentRecord;
+import com.ragkb.embedding.EmbeddingClient;
+import com.ragkb.repository.Bm25IndexCleaner;
 import com.ragkb.repository.DocumentRepository;
 import com.ragkb.repository.PgChunkDeletionRepository;
 import com.ragkb.repository.PgChunkRepository;
+import com.ragkb.repository.lucene.LuceneBm25Index;
 
 /**
- * Asynchronous ingestion state machine for slice 2A:
- * PENDING -> PARSING -> CHUNKING -> EMBEDDING (stops here; embeddings stay NULL until slice 2B).
+ * Asynchronous ingestion state machine (slice 2B):
+ * PENDING -> PARSING -> CHUNKING -> EMBEDDING -> READY.
+ * After chunking, child chunks are embedded into child_chunk.embedding (vector(1024)), indexed
+ * into the local Lucene BM25 index, and only then is the document marked READY.
  * Any failure triggers DocumentCleanupService and ends in FAILED.
  */
 @Service
@@ -37,6 +45,10 @@ public class DocumentIngestService {
     private final DocxDocumentParser docxDocumentParser;
     private final TextChunker textChunker;
     private final StorageProperties storageProperties;
+    private final EmbeddingClient embeddingClient;
+    private final EmbeddingProperties embeddingProperties;
+    private final LuceneBm25Index luceneBm25Index;
+    private final Bm25IndexCleaner bm25IndexCleaner;
 
     public DocumentIngestService(DocumentRepository documentRepository,
                                  PgChunkRepository pgChunkRepository,
@@ -45,7 +57,11 @@ public class DocumentIngestService {
                                  PdfDocumentParser pdfDocumentParser,
                                  DocxDocumentParser docxDocumentParser,
                                  TextChunker textChunker,
-                                 StorageProperties storageProperties) {
+                                 StorageProperties storageProperties,
+                                 EmbeddingClient embeddingClient,
+                                 EmbeddingProperties embeddingProperties,
+                                 LuceneBm25Index luceneBm25Index,
+                                 Bm25IndexCleaner bm25IndexCleaner) {
         this.documentRepository = documentRepository;
         this.pgChunkRepository = pgChunkRepository;
         this.pgChunkDeletionRepository = pgChunkDeletionRepository;
@@ -54,6 +70,10 @@ public class DocumentIngestService {
         this.docxDocumentParser = docxDocumentParser;
         this.textChunker = textChunker;
         this.storageProperties = storageProperties;
+        this.embeddingClient = embeddingClient;
+        this.embeddingProperties = embeddingProperties;
+        this.luceneBm25Index = luceneBm25Index;
+        this.bm25IndexCleaner = bm25IndexCleaner;
     }
 
     @Async(AsyncConfig.INGEST_EXECUTOR)
@@ -118,6 +138,64 @@ public class DocumentIngestService {
         }
         log.info("Document chunking complete: docId={}, parents={}, children={}",
                 docId, parents.size(), totalChildren);
+
+        embedAndIndex(docId, record, totalChildren);
+    }
+
+    private void embedAndIndex(String docId, DocumentRecord record, long expectedChildren) {
+        int batchSize = Math.max(1, embeddingProperties.getBatchSize());
+        while (true) {
+            List<PgChunkRepository.ChildChunkRef> batch =
+                    pgChunkRepository.findUnembeddedChildren(docId, batchSize);
+            if (batch.isEmpty()) {
+                break;
+            }
+            List<String> texts = new ArrayList<>(batch.size());
+            List<String> ids = new ArrayList<>(batch.size());
+            for (PgChunkRepository.ChildChunkRef ref : batch) {
+                ids.add(ref.getId());
+                texts.add(ref.getContent());
+            }
+            List<float[]> vectors = embeddingClient.embedBatch(texts);
+            if (vectors == null || vectors.size() != ids.size()) {
+                throw new IllegalStateException("Embedding count mismatch: expected " + ids.size()
+                        + ", actual " + (vectors == null ? 0 : vectors.size()));
+            }
+            for (float[] vector : vectors) {
+                int actualDim = vector == null ? 0 : vector.length;
+                if (actualDim != EmbeddingClient.DIMENSION) {
+                    throw new IllegalStateException("Embedding dimension mismatch: provider="
+                            + embeddingClient.provider() + ", expected=" + EmbeddingClient.DIMENSION
+                            + ", actual=" + actualDim);
+                }
+            }
+            pgChunkRepository.updateEmbeddings(ids, vectors);
+        }
+
+        long missing = pgChunkRepository.countUnembeddedChildren(docId);
+        long totalChildren = pgChunkRepository.countChildrenByDocId(docId);
+        if (missing != 0 || totalChildren <= 0 || totalChildren != expectedChildren) {
+            throw new IllegalStateException("Embedding verification failed: missing=" + missing
+                    + ", children=" + totalChildren + ", expected=" + expectedChildren);
+        }
+
+        List<ChildChunkIndexRow> indexRows = pgChunkRepository.findChildChunksForIndex(docId);
+        if (indexRows.size() != totalChildren) {
+            throw new IllegalStateException("BM25 index row count mismatch: expected=" + totalChildren
+                    + ", actual=" + indexRows.size());
+        }
+        luceneBm25Index.indexChunks(indexRows);
+
+        int updated = documentRepository.transitionStatusWithChunkCount(docId,
+                DocumentRepository.STATUS_EMBEDDING, DocumentRepository.STATUS_READY, totalChildren);
+        if (updated == 0) {
+            // Document deleted or failed concurrently after embeddings/index were written.
+            pgChunkDeletionRepository.deleteByDocId(docId);
+            bm25IndexCleaner.removeByDocId(docId);
+            return;
+        }
+        log.info("Document READY: docId={}, children={}, embeddingProvider={}",
+                docId, totalChildren, embeddingClient.provider());
     }
 
     private DocumentParser selectParser(DocumentRecord record) {
