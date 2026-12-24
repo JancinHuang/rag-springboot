@@ -37,6 +37,9 @@ app:
   bm25:
     # Local Lucene BM25 index directory (application property, not an env var).
     index-path: ./data/bm25-index
+  rrf:
+    # Reciprocal Rank Fusion constant k (application property, not an env var).
+    k: 60
   storage:
     # Root directory for uploaded documents (application property, not an env var).
     root: ./data/uploads

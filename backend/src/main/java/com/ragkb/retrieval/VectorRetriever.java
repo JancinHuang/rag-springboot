@@ -22,12 +22,23 @@ public class VectorRetriever {
     }
 
     public List<RetrievalCandidate> search(String kbId, String query, int topK) {
+        return search(kbId, embedQuery(query), topK);
+    }
+
+    /**
+     * Computes and validates the query embedding once, so hybrid retrieval can reuse it.
+     */
+    public float[] embedQuery(String query) {
         float[] queryVector = embeddingClient.embed(query);
         if (queryVector == null || queryVector.length != EmbeddingClient.DIMENSION) {
             throw new IllegalStateException("Query embedding dimension mismatch: expected="
                     + EmbeddingClient.DIMENSION + ", actual="
                     + (queryVector == null ? 0 : queryVector.length));
         }
+        return queryVector;
+    }
+
+    public List<RetrievalCandidate> search(String kbId, float[] queryVector, int topK) {
         return pgChunkRepository.searchByVector(kbId, queryVector, topK);
     }
 }

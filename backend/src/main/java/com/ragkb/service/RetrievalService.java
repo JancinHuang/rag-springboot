@@ -15,11 +15,12 @@ import com.ragkb.dto.RetrievalTelemetry;
 import com.ragkb.repository.KnowledgeBaseRepository;
 import com.ragkb.retrieval.Bm25Retriever;
 import com.ragkb.retrieval.RetrievalCandidate;
+import com.ragkb.retrieval.RrfFuser;
 import com.ragkb.retrieval.VectorRetriever;
 
 /**
  * Retrieval orchestration for POST /api/v1/retrieval/search.
- * Slice 3A supports VECTOR and BM25 only; HYBRID modes return 400 until slices 3B/3C.
+ * Slice 3B supports VECTOR, BM25 and HYBRID_RRF; HYBRID_RRF_RERANK returns 400 until slice 3C.
  */
 @Service
 public class RetrievalService {
@@ -33,13 +34,16 @@ public class RetrievalService {
     private final KnowledgeBaseRepository knowledgeBaseRepository;
     private final VectorRetriever vectorRetriever;
     private final Bm25Retriever bm25Retriever;
+    private final RrfFuser rrfFuser;
 
     public RetrievalService(KnowledgeBaseRepository knowledgeBaseRepository,
                             VectorRetriever vectorRetriever,
-                            Bm25Retriever bm25Retriever) {
+                            Bm25Retriever bm25Retriever,
+                            RrfFuser rrfFuser) {
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.vectorRetriever = vectorRetriever;
         this.bm25Retriever = bm25Retriever;
+        this.rrfFuser = rrfFuser;
     }
 
     public RetrievalResponse search(RetrievalSearchRequest request) {
@@ -79,10 +83,24 @@ public class RetrievalService {
         switch (mode) {
             case VECTOR -> candidates = vectorRetriever.search(kbId, query, topK);
             case BM25 -> candidates = bm25Retriever.search(kbId, query, topK);
-            case HYBRID_RRF, HYBRID_RRF_RERANK ->
-                    throw new IllegalArgumentException("Mode not implemented in slice 3A: " + mode);
+            case HYBRID_RRF -> {
+                // Each route recalls at least the default fusion cutoff (20); the fused list is
+                // then truncated to the requested topK.
+                int routeTopK = Math.max(topK, DEFAULT_TOP_K);
+                // Embed the query exactly once and reuse it for the vector route.
+                float[] queryVector = vectorRetriever.embedQuery(query);
+                List<RetrievalCandidate> vectorResults =
+                        vectorRetriever.search(kbId, queryVector, routeTopK);
+                List<RetrievalCandidate> bm25Results =
+                        bm25Retriever.search(kbId, query, routeTopK);
+                candidates = rrfFuser.fuse(vectorResults, bm25Results, topK);
+            }
+            case HYBRID_RRF_RERANK ->
+                    throw new IllegalArgumentException("Mode not implemented in slice 3B: " + mode);
             default -> throw new IllegalArgumentException("Unsupported retrieval mode: " + mode);
         }
+        // recall_ms covers query embedding + vector/BM25 recall + RRF fusion.
+        long recallMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
         List<RetrievalResult> results = new ArrayList<>(candidates.size());
         int rank = 1;
@@ -98,13 +116,13 @@ public class RetrievalService {
             results.add(result);
         }
 
-        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        long totalMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
         RetrievalResponse response = new RetrievalResponse();
         response.setMode(mode);
         response.setQuery(query);
         response.setResults(results);
-        // Slice 3A: no rerank or persistence yet; ttft_ms is 0 for the retrieval endpoint.
-        response.setTelemetry(new RetrievalTelemetry(elapsedMs, 0L, 0L, elapsedMs));
+        // Slice 3B: no rerank or persistence yet; ttft_ms is 0 for the retrieval endpoint.
+        response.setTelemetry(new RetrievalTelemetry(recallMs, 0L, 0L, totalMs));
         return response;
     }
 }
