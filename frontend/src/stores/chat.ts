@@ -25,6 +25,8 @@ function localId(prefix: string): string {
 export const useChatStore = defineStore('chat', () => {
   /** KB selected in the chat header; shared with ChatView for sending. */
   const selectedKbId = ref('')
+  /** KB bound to the current conversation; once set, sends always use it. */
+  const sessionKbId = ref<string | null>(null)
   /** Current backend session id (null until the first message starts a session). */
   const sessionId = ref<string | null>(null)
   /** Messages of the current chat (optimistic user + completed assistant turns). */
@@ -46,6 +48,7 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
     sessionId.value = null
+    sessionKbId.value = null
     messages.value = []
     streamingContent.value = ''
     streamingCitations.value = []
@@ -76,6 +79,9 @@ export const useChatStore = defineStore('chat', () => {
       const conversation = conversationStore.selected
       if (conversation?.kbId) {
         selectedKbId.value = conversation.kbId
+        sessionKbId.value = conversation.kbId
+      } else {
+        sessionKbId.value = null
       }
     } finally {
       loadingSession.value = false
@@ -92,12 +98,15 @@ export const useChatStore = defineStore('chat', () => {
     if (streaming.value) {
       return
     }
-    if (!kbId) {
+    // Once a conversation has started its KB is fixed; never switch mid-session.
+    const effectiveKbId = sessionKbId.value ?? kbId
+    if (!effectiveKbId) {
       throw new Error('请先选择知识库')
     }
     if (!trimmed) {
       throw new Error('请输入问题')
     }
+    sessionKbId.value = effectiveKbId
 
     // Optimistic user turn: shown immediately while the stream is starting.
     messages.value.push({
@@ -119,7 +128,7 @@ export const useChatStore = defineStore('chat', () => {
     let streamError: ApiError | null = null
     try {
       await chatStream(
-        { kbId, question: trimmed, mode, sessionId: requestSessionId ?? null },
+        { kbId: effectiveKbId, question: trimmed, mode, sessionId: requestSessionId ?? null },
         {
           onCitations: (payload) => {
             if (payload.sessionId) {
@@ -173,6 +182,7 @@ export const useChatStore = defineStore('chat', () => {
 
   return {
     selectedKbId,
+    sessionKbId,
     sessionId,
     messages,
     streaming,

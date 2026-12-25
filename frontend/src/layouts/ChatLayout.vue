@@ -37,6 +37,11 @@ const showSkeleton = computed(
   () => conversationStore.loading && conversationStore.items.length === 0,
 )
 
+// The KB is bound to the conversation once it starts (first message or opened
+// history), so switching mid-conversation is blocked until 「新对话」.
+const KB_LOCK_TIP = '会话进行中，请先点「新对话」再切换知识库'
+const kbLocked = computed(() => chatStore.sessionId !== null || chatStore.messages.length > 0)
+
 const SIDEBAR_STORAGE_KEY = 'rag-chat-sidebar-collapsed'
 
 function readSidebarCollapsed(): boolean {
@@ -189,12 +194,21 @@ onMounted(async () => {
       <div class="chat-header__actions">
         <div class="chat-header__kb">
           <span class="chat-header__kb-label">知识库</span>
-          <Select
-            v-model="chatStore.selectedKbId"
-            :options="kbOptions"
-            placeholder="请选择知识库"
-            class="chat-header__kb-select"
-          />
+          <Tooltip
+            :content="kbLocked ? KB_LOCK_TIP : ''"
+            :disabled="!kbLocked"
+            placement="bottom"
+          >
+            <span class="chat-header__kb-select-wrap">
+              <Select
+                v-model="chatStore.selectedKbId"
+                :options="kbOptions"
+                :disabled="kbLocked"
+                placeholder="请选择知识库"
+                class="chat-header__kb-select"
+              />
+            </span>
+          </Tooltip>
         </div>
         <Button variant="text" @click="goAdmin">
           <template #icon><ArrowLeftIcon /></template>
@@ -364,6 +378,10 @@ onMounted(async () => {
   color: var(--td-text-color-secondary);
   font-size: 13px;
   white-space: nowrap;
+}
+
+.chat-header__kb-select-wrap {
+  display: inline-flex;
 }
 
 .chat-header__kb-select {
