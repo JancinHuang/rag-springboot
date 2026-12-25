@@ -123,3 +123,150 @@ export interface RetrievalResponse {
   results: RetrievalResult[]
   telemetry: RetrievalTelemetry
 }
+
+/** GET /api/v1/retrieval-logs list row. */
+export interface RetrievalLogSummary {
+  id: number
+  kbId: string
+  kbName: string | null
+  messageId: string | null
+  sessionId: string | null
+  mode: RetrievalMode | string
+  queryText: string
+  recallMs: number
+  rerankMs: number
+  ttftMs: number
+  totalMs: number
+  resultCount: number
+  createdAt: string
+}
+
+/** One ranked result item of a retrieval log detail. */
+export interface RetrievalLogItem {
+  rank: number
+  parentId: string
+  parentIndex: number | null
+  chunkIndex: number
+  docId: string
+  filename: string | null
+  score: number
+  content: string | null
+}
+
+/** GET /api/v1/retrieval-logs/{id}. */
+export interface RetrievalLogDetail extends RetrievalLogSummary {
+  items: RetrievalLogItem[]
+}
+
+/** GET /api/v1/system/settings (sanitized read-only process configuration). */
+export interface SystemSettingsResponse {
+  server: {
+    port: number
+    maxFileSize: string
+    maxRequestSize: string
+  }
+  engine: Record<string, string>
+  chat: {
+    sseTimeoutMs: number
+    historyMessages: number
+    queryRewriteEnabled: boolean
+  }
+  retrieval: {
+    defaultTopK: number
+    maxTopK: number
+    defaultRerankTopN: number
+    maxRerankTopN: number
+    maxQueryLength: number
+    rrfK: number
+    modes: string[]
+    features: Record<string, boolean>
+  }
+  llm: {
+    configured: boolean
+    model: string
+    baseUrl: string
+    apiKeyConfigured: boolean
+    temperature: number
+    connectTimeoutMs: number
+    responseTimeoutMs: number
+    streamTimeoutMs: number
+  }
+  embedding: {
+    provider: string
+    configured: boolean
+    model: string
+    baseUrl: string
+    apiKeyConfigured: boolean
+    dimension: number
+    batchSize: number
+    connectTimeoutMs: number
+    readTimeoutMs: number
+    maxRetries: number
+    retryBackoffMs: number
+  }
+  reranker: {
+    configured: boolean
+    model: string
+    url: string
+    connectTimeoutMs: number
+    readTimeoutMs: number
+  }
+  storage: {
+    uploadRoot: string
+    bm25IndexPath: string
+  }
+  mysql: {
+    host: string
+    port: string
+    database: string
+    status: string
+  }
+  postgres: {
+    host: string
+    port: string
+    database: string
+    status: string
+  }
+}
+
+export interface DashboardModeCount {
+  mode: string
+  count: number
+}
+
+export interface DashboardDailyCount {
+  date: string
+  messages: number
+  retrievals: number
+}
+
+export interface DashboardRecentConversation {
+  id: string
+  title: string | null
+  kbName: string | null
+  updatedAt: string
+}
+
+/** GET /api/v1/dashboard/overview. */
+export interface DashboardOverviewResponse {
+  knowledgeBases: number
+  documents: number
+  documentsReady: number
+  documentsProcessing: number
+  documentsFailed: number
+  conversations: number
+  messages: number
+  assistantMessages: number
+  feedbackUp: number
+  feedbackDown: number
+  retrievalLogs: number
+  chatRetrievalLogs: number
+  avgRecallMs: number
+  avgRerankMs: number
+  avgTtftMs: number
+  avgTotalMs: number
+  p95TotalMs: number
+  modeDistribution: DashboardModeCount[]
+  dailyTrend: DashboardDailyCount[]
+  recentConversations: DashboardRecentConversation[]
+}

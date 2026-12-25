@@ -2,10 +2,13 @@
 import {
   BookOpenIcon,
   ChatIcon,
+  DashboardIcon,
+  HistoryIcon,
   MenuFoldIcon,
   MenuUnfoldIcon,
   MoonIcon,
   SearchIcon,
+  SettingIcon,
   SunnyIcon,
 } from 'tdesign-icons-vue-next'
 import { computed, ref, type Component } from 'vue'
@@ -21,8 +24,11 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
+  { path: '/admin/dashboard', label: '运行概览', icon: DashboardIcon },
   { path: '/admin/knowledge-bases', label: '知识库', icon: BookOpenIcon },
+  { path: '/admin/retrieval-logs', label: '检索日志', icon: HistoryIcon },
   { path: '/admin/retrieval', label: '检索调试', icon: SearchIcon },
+  { path: '/admin/settings', label: '系统设置', icon: SettingIcon },
 ]
 
 const route = useRoute()
@@ -42,6 +48,22 @@ const activeMenu = computed<string>(() => {
 // Breadcrumb placeholder: the first crumb is fixed, the second uses the route title.
 // Nested resource pages (e.g. a KB's documents) will push extra crumbs later.
 const pageTitle = computed<string>(() => (route.meta.title as string | undefined) ?? '')
+
+interface Crumb {
+  label: string
+  to?: string
+}
+
+const breadcrumbItems = computed<Crumb[]>(() => {
+  const items: Crumb[] = [{ label: '管理后台', to: '/admin/dashboard' }]
+  if (route.path.startsWith('/admin/knowledge-bases/')) {
+    items.push({ label: '知识库', to: '/admin/knowledge-bases' })
+  }
+  if (pageTitle.value) {
+    items.push({ label: pageTitle.value })
+  }
+  return items
+})
 
 function handleMenuChange(value: unknown): void {
   const path = String(value)
@@ -134,8 +156,13 @@ function toggleSidebar(): void {
             </Button>
           </Tooltip>
           <Breadcrumb class="admin-layout__breadcrumb">
-            <BreadcrumbItem>管理后台</BreadcrumbItem>
-            <BreadcrumbItem v-if="pageTitle">{{ pageTitle }}</BreadcrumbItem>
+            <BreadcrumbItem
+              v-for="(item, index) in breadcrumbItems"
+              :key="`${item.label}-${index}`"
+              :to="item.to"
+            >
+              {{ item.label }}
+            </BreadcrumbItem>
           </Breadcrumb>
         </div>
 
@@ -176,8 +203,8 @@ function toggleSidebar(): void {
 .admin-layout__aside {
   display: flex;
   flex-direction: column;
-  flex: 0 0 232px;
-  width: 232px;
+  flex: 0 0 248px;
+  width: 248px;
   overflow: hidden;
   border-right: 1px solid var(--td-component-border);
   background-color: var(--td-bg-color-container);
@@ -197,7 +224,7 @@ function toggleSidebar(): void {
   display: flex;
   flex-direction: column;
   flex: none;
-  width: 232px;
+  width: 248px;
   height: 100%;
   transition:
     opacity 0.15s ease,
@@ -221,7 +248,7 @@ function toggleSidebar(): void {
   align-items: center;
   gap: 10px;
   height: 56px;
-  padding: 0 8px 0 20px;
+  padding: 0 12px 0 20px;
   border-bottom: 1px solid var(--td-component-border);
 }
 
@@ -262,7 +289,7 @@ function toggleSidebar(): void {
   justify-content: space-between;
   gap: 16px;
   height: 56px;
-  padding: 0 24px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--td-component-border);
   background-color: var(--td-bg-color-container);
 }
@@ -291,7 +318,7 @@ function toggleSidebar(): void {
 .admin-layout__actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 .admin-layout__content {

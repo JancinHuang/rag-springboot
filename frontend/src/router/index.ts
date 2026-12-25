@@ -34,6 +34,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
     children: [
       {
+        path: 'dashboard',
+        name: 'Dashboard',
+        component: () => import('@/views/admin/Dashboard.vue'),
+        meta: { requiresAuth: true, title: '运行概览' },
+      },
+      {
         path: 'knowledge-bases',
         name: 'KnowledgeBaseList',
         component: () => import('@/views/admin/KnowledgeBaseList.vue'),
@@ -53,10 +59,22 @@ const routes: RouteRecordRaw[] = [
         redirect: '/admin/knowledge-bases',
       },
       {
+        path: 'retrieval-logs',
+        name: 'RetrievalLogs',
+        component: () => import('@/views/admin/RetrievalLogs.vue'),
+        meta: { requiresAuth: true, title: '检索日志' },
+      },
+      {
         path: 'retrieval',
         name: 'RetrievalDebug',
         component: () => import('@/views/admin/RetrievalDebug.vue'),
         meta: { requiresAuth: true, title: '检索调试' },
+      },
+      {
+        path: 'settings',
+        name: 'SystemSettings',
+        component: () => import('@/views/admin/SystemSettings.vue'),
+        meta: { requiresAuth: true, title: '系统设置' },
       },
     ],
   },
