@@ -42,6 +42,19 @@ export const useChatStore = defineStore('chat', () => {
   const lastTelemetry = ref<RetrievalTelemetry | null>(null)
   const lastAssistantMessageId = ref<string | null>(null)
 
+  /** Controller of the in-flight chat stream, aborted by stopStreaming(). */
+  let activeController: AbortController | null = null
+  let stopRequested = false
+
+  /** Stops the in-flight answer but keeps whatever content has already streamed. */
+  function stopStreaming(): void {
+    if (!streaming.value || !activeController) {
+      return
+    }
+    stopRequested = true
+    activeController.abort()
+  }
+
   /** Clears the current conversation so the next message starts a fresh session. */
   function startNewChat(): void {
     if (streaming.value) {
@@ -124,6 +137,9 @@ export const useChatStore = defineStore('chat', () => {
     error.value = null
     lastTelemetry.value = null
 
+    const controller = new AbortController()
+    activeController = controller
+    stopRequested = false
     let doneReceived = false
     let streamError: ApiError | null = null
     try {
@@ -163,20 +179,42 @@ export const useChatStore = defineStore('chat', () => {
             streamError = new ApiError(code, message)
           },
         },
+        { signal: controller.signal },
       )
       if (streamError) {
         throw streamError
       }
-      if (!doneReceived) {
+      if (!doneReceived && !stopRequested) {
         throw new Error('对话流意外中断')
       }
     } catch (err) {
-      error.value = toErrorMessage(err)
-      streamingContent.value = ''
-      streamingCitations.value = []
-      throw err
+      if (!stopRequested) {
+        error.value = toErrorMessage(err)
+        streamingContent.value = ''
+        streamingCitations.value = []
+        throw err
+      }
+      // Aborted by the user: keep the partial answer below instead of failing.
     } finally {
+      if (stopRequested && !doneReceived) {
+        const partial = streamingContent.value
+        if (partial) {
+          messages.value.push({
+            id: localId('assistant'),
+            sessionId: sessionId.value ?? '',
+            role: 'assistant',
+            content: partial,
+            mode,
+            createdAt: new Date().toISOString(),
+            citations: streamingCitations.value,
+          })
+        }
+        streamingContent.value = ''
+        streamingCitations.value = []
+      }
       streaming.value = false
+      activeController = null
+      stopRequested = false
     }
   }
 
@@ -195,5 +233,6 @@ export const useChatStore = defineStore('chat', () => {
     startNewChat,
     openSession,
     sendMessage,
+    stopStreaming,
   }
 })

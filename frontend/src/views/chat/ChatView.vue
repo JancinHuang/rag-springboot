@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChatIcon, SendIcon, UserIcon } from 'tdesign-icons-vue-next'
+import { ChatIcon, CopyIcon, SendIcon, StopCircleIcon, UserIcon } from 'tdesign-icons-vue-next'
 import {
   Button,
   Empty,
@@ -10,14 +10,14 @@ import {
   Textarea,
   Tooltip,
 } from 'tdesign-vue-next'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import CitationList from '@/components/CitationList.vue'
 import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage } from '@/stores/kb'
-import type { RetrievalMode } from '@/types/api'
+import type { MessageResponse, RetrievalMode } from '@/types/api'
 import { formatDateTime, formatTime } from '@/utils/datetime'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -36,12 +36,93 @@ const MODE_OPTIONS: Array<{ label: string; value: RetrievalMode }> = [
 const mode = ref<RetrievalMode>('HYBRID_RRF_RERANK')
 const input = ref('')
 const messagesRef = ref<HTMLElement | null>(null)
+const composerRef = ref<HTMLElement | null>(null)
+
+// Auto-scroll only while the reader is already at the bottom; scrolling up pauses it.
+const BOTTOM_THRESHOLD = 40
+const stickToBottom = ref(true)
 
 // Incomplete markdown while streaming is tolerated by markdown-it (rendered as literal text).
 const streamingHtml = computed(() => renderMarkdown(chatStore.streamingContent))
 const canSend = computed(
   () => !chatStore.streaming && input.value.trim().length > 0 && !!chatStore.selectedKbId,
 )
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
+}
+
+function scrollToBottom(): void {
+  const el = messagesRef.value
+  if (el) {
+    el.scrollTop = el.scrollHeight
+  }
+}
+
+function handleMessagesScroll(): void {
+  const el = messagesRef.value
+  if (el) {
+    stickToBottom.value = isNearBottom(el)
+  }
+}
+
+function focusInput(): void {
+  composerRef.value?.querySelector('textarea')?.focus()
+}
+
+function handleKeydown(_value: string | number, context: { e: KeyboardEvent }): void {
+  const event = context.e
+  if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
+    return
+  }
+  // Enter that confirms an IME composition must not send the message.
+  if (event.isComposing || event.keyCode === 229) {
+    return
+  }
+  event.preventDefault()
+  if (canSend.value) {
+    void handleSend()
+  }
+}
+
+async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // Clipboard permission can be denied; fall back to the legacy copy path.
+  }
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.top = '-9999px'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+async function copyMessage(message: MessageResponse): Promise<void> {
+  const ok = await writeClipboard(message.content)
+  if (ok) {
+    MessagePlugin.success('已复制')
+  } else {
+    MessagePlugin.error('复制失败，请手动选择文本复制')
+  }
+}
+
+function handleStop(): void {
+  chatStore.stopStreaming()
+  focusInput()
+}
 
 async function handleSend(): Promise<void> {
   if (chatStore.streaming) {
@@ -56,6 +137,9 @@ async function handleSend(): Promise<void> {
     return
   }
   input.value = ''
+  // A new turn re-pins the transcript to the bottom.
+  stickToBottom.value = true
+  void nextTick(focusInput)
   try {
     await chatStore.sendMessage(chatStore.selectedKbId, question, mode.value, chatStore.sessionId)
     const sessionId = chatStore.sessionId
@@ -71,17 +155,35 @@ async function handleSend(): Promise<void> {
     }
   } catch (error) {
     MessagePlugin.error(toErrorMessage(error))
+  } finally {
+    focusInput()
   }
 }
 
-// Keep the message area pinned to the newest content while streaming.
+onMounted(() => {
+  void nextTick(focusInput)
+})
+
+// Keep the message area pinned to the newest content while the reader stays at the bottom.
 watch(
   [() => chatStore.messages.length, () => chatStore.streamingContent, () => chatStore.streaming],
   () => {
-    const el = messagesRef.value
-    if (el) {
-      el.scrollTop = el.scrollHeight
+    if (stickToBottom.value) {
+      scrollToBottom()
     }
+  },
+  { flush: 'post' },
+)
+
+// Opening a session (or starting a new chat) re-pins the view to the bottom.
+watch(
+  () => chatStore.sessionId,
+  () => {
+    if (chatStore.streaming) {
+      return
+    }
+    stickToBottom.value = true
+    void nextTick(scrollToBottom)
   },
   { flush: 'post' },
 )
@@ -89,7 +191,7 @@ watch(
 
 <template>
   <div class="chat-view">
-    <div ref="messagesRef" class="chat-messages">
+    <div ref="messagesRef" class="chat-messages" @scroll="handleMessagesScroll">
       <div v-if="chatStore.loadingSession" class="chat-messages__loading">
         <Skeleton v-for="n in 3" :key="n" theme="paragraph" />
       </div>
@@ -132,6 +234,18 @@ watch(
               <Tag v-if="message.role !== 'user' && message.mode" size="small" variant="light">
                 {{ message.mode }}
               </Tag>
+              <Button
+                v-if="message.role !== 'user'"
+                variant="text"
+                shape="square"
+                size="small"
+                class="chat-msg__copy"
+                aria-label="复制回答"
+                title="复制回答"
+                @click="copyMessage(message)"
+              >
+                <template #icon><CopyIcon /></template>
+              </Button>
             </div>
             <CitationList
               v-if="message.role !== 'user' && message.citations && message.citations.length"
@@ -180,7 +294,7 @@ watch(
       </div>
     </div>
 
-    <footer class="chat-composer">
+    <footer ref="composerRef" class="chat-composer">
       <div class="chat-composer__inner">
         <div class="chat-composer__toolbar">
           <span class="chat-composer__label">检索模式</span>
@@ -190,14 +304,23 @@ watch(
           <Textarea
             v-model="input"
             class="chat-composer__input"
-            placeholder="输入你的问题…"
+            placeholder="输入你的问题…（Enter 发送，Shift+Enter 换行）"
             :autosize="{ minRows: 2, maxRows: 6 }"
-            :disabled="chatStore.streaming"
+            @keydown="handleKeydown"
           />
           <Button
+            v-if="chatStore.streaming"
+            class="chat-composer__stop"
+            aria-label="停止生成"
+            @click="handleStop"
+          >
+            <template #icon><StopCircleIcon /></template>
+            停止
+          </Button>
+          <Button
+            v-else
             theme="primary"
             class="chat-composer__send"
-            :loading="chatStore.streaming"
             :disabled="!canSend"
             @click="handleSend"
           >
@@ -367,6 +490,16 @@ watch(
   color: var(--td-text-color-placeholder);
 }
 
+.chat-msg__copy {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.chat-msg-row--assistant:hover .chat-msg__copy,
+.chat-msg__copy:focus-visible {
+  opacity: 1;
+}
+
 .chat-msg__telemetry {
   margin: 4px 0 0;
   color: var(--td-text-color-placeholder);
@@ -414,6 +547,10 @@ watch(
 }
 
 .chat-composer__send {
+  flex: none;
+}
+
+.chat-composer__stop {
   flex: none;
 }
 </style>

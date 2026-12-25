@@ -5,11 +5,13 @@ import {
   MenuFoldIcon,
   MenuUnfoldIcon,
   MoonIcon,
+  SearchIcon,
   SunnyIcon,
 } from 'tdesign-icons-vue-next'
 import {
   Button,
   Empty,
+  Input,
   MessagePlugin,
   Select,
   Skeleton,
@@ -41,6 +43,18 @@ const showSkeleton = computed(
 // history), so switching mid-conversation is blocked until 「新对话」.
 const KB_LOCK_TIP = '会话进行中，请先点「新对话」再切换知识库'
 const kbLocked = computed(() => chatStore.sessionId !== null || chatStore.messages.length > 0)
+
+// Sidebar history filter (client-side, by conversation title).
+const historyKeyword = ref('')
+const filteredConversations = computed(() => {
+  const keyword = historyKeyword.value.trim().toLowerCase()
+  if (!keyword) {
+    return conversationStore.items
+  }
+  return conversationStore.items.filter((conversation) =>
+    conversation.title.toLowerCase().includes(keyword),
+  )
+})
 
 const SIDEBAR_STORAGE_KEY = 'rag-chat-sidebar-collapsed'
 
@@ -254,6 +268,18 @@ onMounted(async () => {
             </Tooltip>
           </div>
 
+          <div class="chat-sidebar__search">
+            <Input
+              v-model="historyKeyword"
+              size="small"
+              clearable
+              placeholder="搜索历史对话"
+              aria-label="搜索历史对话"
+            >
+              <template #prefix-icon><SearchIcon /></template>
+            </Input>
+          </div>
+
           <p class="chat-sidebar__label">历史对话</p>
 
           <div class="chat-sidebar__list">
@@ -270,9 +296,14 @@ onMounted(async () => {
               title="暂无历史对话"
               description="发起新对话后，历史会出现在这里。"
             />
+            <Empty
+              v-else-if="filteredConversations.length === 0"
+              title="未找到匹配的对话"
+              description="换个关键词试试。"
+            />
             <ul v-else class="chat-history">
               <li
-                v-for="conversation in conversationStore.items"
+                v-for="conversation in filteredConversations"
                 :key="conversation.id"
                 class="chat-history__item"
                 :class="{ 'chat-history__item--active': conversation.id === chatStore.sessionId }"
@@ -452,8 +483,13 @@ onMounted(async () => {
   flex: none;
 }
 
+.chat-sidebar__search {
+  flex: none;
+  margin-top: 10px;
+}
+
 .chat-sidebar__label {
-  margin: 16px 4px 6px;
+  margin: 12px 4px 6px;
   color: var(--td-text-color-secondary);
   font-size: 12px;
 }

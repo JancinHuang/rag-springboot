@@ -28,6 +28,11 @@ export interface ChatStreamHandlers {
   onError?: (code: number, message: string) => void
 }
 
+export interface ChatStreamOptions {
+  /** Aborts the underlying fetch and stream reader (used by "停止生成"). */
+  signal?: AbortSignal
+}
+
 interface SseEvent {
   event: string
   data: string
@@ -71,6 +76,7 @@ function parseEventBlock(block: string): SseEvent | null {
 export async function chatStream(
   request: ChatStreamRequest,
   handlers: ChatStreamHandlers,
+  options: ChatStreamOptions = {},
 ): Promise<void> {
   const baseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
   const response = await fetch(`${baseUrl}/api/v1/chat/stream`, {
@@ -80,6 +86,7 @@ export async function chatStream(
       Accept: 'text/event-stream',
     },
     body: JSON.stringify(request),
+    signal: options.signal,
   })
 
   if (!response.ok) {
