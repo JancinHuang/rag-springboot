@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.pgvector.PGvector;
 import com.ragkb.dto.ChildChunkIndexRow;
 import com.ragkb.dto.DocumentChunkResponse;
+import com.ragkb.dto.ParentChunkContent;
 import com.ragkb.ingest.TextChunker;
 import com.ragkb.retrieval.RetrievalCandidate;
 
@@ -213,5 +214,24 @@ public class PgChunkRepository {
         public String getContent() {
             return content;
         }
+    }
+
+    /**
+     * Batch lookup of parent chunk ordinal and full text by parent id (for retrieval log detail).
+     */
+    public Map<String, ParentChunkContent> findParentContentsByIds(List<String> parentIds) {
+        if (parentIds == null || parentIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(parentIds.size(), "?"));
+        Map<String, ParentChunkContent> result = new LinkedHashMap<>();
+        postgresJdbcTemplate.query(
+                "SELECT id, parent_index, content FROM parent_chunk WHERE id IN (" + placeholders + ")",
+                rs -> {
+                    result.put(rs.getString("id"), new ParentChunkContent(
+                            rs.getInt("parent_index"), rs.getString("content")));
+                },
+                parentIds.toArray());
+        return result;
     }
 }

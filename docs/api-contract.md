@@ -49,6 +49,7 @@ Knowledge base object: `{ "id", "name", "description", "documentCount", "created
 | GET | `/api/v1/documents/{docId}` | Document metadata + parse/chunk status |
 | DELETE | `/api/v1/documents/{docId}` | Delete document, its chunks, and index entries. Fixed cross-DB order: (1) delete PostgreSQL `rag_kb` (`child_chunk` → `parent_chunk`) for the document, (2) remove the document's entries from the local BM25 index, (3) delete MySQL `rag_meta` document metadata last |
 | GET | `/api/v1/documents/{docId}/chunks` | List parent chunks with child chunk counts |
+| GET | `/api/v1/documents/{docId}/file` | Stream the stored original file (`application/pdf` or DOCX); inline by default for browser preview, `?download=true` forces attachment; unknown document or missing file -> 404; binary response (not the JSON envelope) |
 
 Document object: `{ "id", "kbId", "filename", "mimeType", "sizeBytes", "status", "errorMessage", "chunkCount", "createdAt" }`.
 `status` enum: `PENDING`, `PARSING`, `CHUNKING`, `EMBEDDING`, `READY`, `FAILED`.
@@ -156,6 +157,28 @@ Rewrite failure or unusable output falls back to the original question. Default 
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/v1/messages/{messageId}/feedback` | Save (or overwrite) feedback on a message: body `{ "rating": "UP" | "DOWN" }`; rating must be exactly `UP` or `DOWN` (otherwise 400); unknown messageId -> 404; stores the value in `chat_message.feedback`; returns `ApiResponse.ok(null)` |
+
+### Retrieval logs
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/retrieval-logs` | Paginated retrieval logs (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `mode` (`VECTOR`/`BM25`/`HYBRID_RRF`/`HYBRID_RRF_RERANK`), optional `kbId`, optional `keyword` (LIKE match on `query_text`); invalid params -> 400; returns `ApiResponse<PageResponse<RetrievalLogSummary>>` |
+| GET | `/api/v1/retrieval-logs/{id}` | Retrieval log detail with its ranked items (`parentIndex`/`content` looked up from PostgreSQL `parent_chunk`, `filename` from MySQL `document`); non-numeric id -> 400; unknown id -> 404; returns `ApiResponse<RetrievalLogDetail>` |
+
+`RetrievalLogSummary`: `{ "id", "kbId", "kbName", "messageId", "sessionId", "mode", "queryText", "recallMs", "rerankMs", "ttftMs", "totalMs", "resultCount", "createdAt" }` (`messageId`/`sessionId` are null for `/api/v1/retrieval/search` logs; `kbName`/`sessionId` may be null if deleted).
+`RetrievalLogDetail`: `RetrievalLogSummary` + `items: [{ "rank", "parentId", "parentIndex", "chunkIndex", "docId", "filename", "score", "content" }]` (`parentIndex`/`content`/`filename` may be null if the chunk/document was deleted).
+
+### System
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/system/settings` | Read-only view of the current process configuration for the admin system settings page: server limits, engine architecture, chat/retrieval parameters and feature flags, LLM/embedding/reranker settings, storage paths, datasource host/port/database and live `UP`/`DOWN` status. Secrets (passwords, API keys) are never returned; only `apiKeyConfigured`/`configured` booleans. URLs are stripped of credentials/query strings. Returns `ApiResponse<SystemSettingsResponse>` |
+
+### Dashboard
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/dashboard/overview` | Aggregated admin dashboard metrics: knowledge bases, documents (total/ready/processing/failed), conversations, messages, assistant messages, feedback UP/DOWN counts, retrieval logs (total and chat), average `recallMs`/`rerankMs`/`ttftMs`/`totalMs`, P95 `totalMs`, retrieval `modeDistribution`, 7-day `dailyTrend` (`date`, `messages`, `retrievals`), and `recentConversations` (top 5). Returns `ApiResponse<DashboardOverviewResponse>` |
 
 ## Telemetry fields (required everywhere retrieval is logged)
 
