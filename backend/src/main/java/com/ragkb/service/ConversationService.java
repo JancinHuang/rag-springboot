@@ -65,4 +65,18 @@ public class ConversationService {
         }
         chatSessionRepository.deleteById(sessionId);
     }
+
+    public void rename(String sessionId, String title) {
+        if (!chatSessionRepository.existsById(sessionId)) {
+            throw new NotFoundException("Conversation not found: " + sessionId);
+        }
+        if (title == null || title.trim().isEmpty()) {
+            throw new IllegalArgumentException("title must not be blank");
+        }
+        String trimmed = title.trim();
+        if (trimmed.length() > 255) {
+            throw new IllegalArgumentException("title must be at most 255 characters");
+        }
+        chatSessionRepository.updateTitle(sessionId, trimmed);
+    }
 }

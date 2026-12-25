@@ -46,6 +46,11 @@ public class ChatSessionRepository {
                 "UPDATE chat_session SET updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?", id);
     }
 
+    public int updateTitle(String id, String title) {
+        return mysqlJdbcTemplate.update(
+                "UPDATE chat_session SET title = ? WHERE id = ?", title, id);
+    }
+
     public List<ConversationResponse> findAll(int limit, int offset) {
         return mysqlJdbcTemplate.query(
                 "SELECT id, kb_id, title, created_at, updated_at FROM chat_session "
