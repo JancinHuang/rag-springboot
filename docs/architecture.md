@@ -165,6 +165,10 @@ Fixed application-layer order for deleting a knowledge base or a document:
 3. **MySQL `rag_meta`**: delete `document` / `knowledge_base` metadata last; FK cascades handle
    dependent rows (`chat_session`, `chat_message`, `message_citation`, `retrieval_log` via `kb_id`,
    `retrieval_log_item` via `retrieval_log`).
+4. **Stored files**: after the metadata delete succeeds, best-effort remove the original uploaded
+   files (and their now-empty document/KB directories) from `app.storage.root`; failures are logged
+   and never roll back the metadata delete. Document deletion removes its single file; KB deletion
+   collects all document storage paths before the cascade and removes them afterwards.
 
 Idempotency and cleanup rules:
 

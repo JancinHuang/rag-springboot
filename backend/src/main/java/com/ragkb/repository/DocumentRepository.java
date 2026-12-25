@@ -64,6 +64,13 @@ public class DocumentRepository {
         return count == null ? 0 : count;
     }
 
+    /** Storage paths of all documents in a KB, collected before the KB row is deleted. */
+    public List<String> findStoragePathsByKbId(String kbId) {
+        return mysqlJdbcTemplate.query(
+                "SELECT storage_path FROM document WHERE kb_id = ? AND storage_path IS NOT NULL",
+                (rs, rowNum) -> rs.getString(1), kbId);
+    }
+
     public List<DocumentRecord> findNonTerminal() {
         return mysqlJdbcTemplate.query(
                 SELECT_COLUMNS + " WHERE status IN (?, ?, ?, ?)",

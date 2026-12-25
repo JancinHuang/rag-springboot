@@ -208,9 +208,22 @@ public class DocumentService {
             Path file = root.resolve(storagePath).normalize();
             if (file.startsWith(root)) {
                 Files.deleteIfExists(file);
+                deleteEmptyDirectoryQuietly(file.getParent(), root);
+                deleteEmptyDirectoryQuietly(file.getParent() == null ? null : file.getParent().getParent(), root);
             }
         } catch (Exception ex) {
             log.warn("Failed to delete stored file for storagePath={}: {}", storagePath, ex.getMessage());
+        }
+    }
+
+    private void deleteEmptyDirectoryQuietly(Path directory, Path root) {
+        if (directory == null || !directory.startsWith(root) || directory.equals(root)) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(directory);
+        } catch (Exception ignored) {
+            // Directory not empty or already gone; leave it.
         }
     }
 

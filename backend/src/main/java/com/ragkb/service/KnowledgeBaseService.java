@@ -1,36 +1,50 @@
 package com.ragkb.service;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import com.ragkb.common.ConflictException;
 import com.ragkb.common.NotFoundException;
+import com.ragkb.config.StorageProperties;
 import com.ragkb.dto.KnowledgeBaseCreateRequest;
 import com.ragkb.dto.KnowledgeBaseResponse;
 import com.ragkb.dto.KnowledgeBaseUpdateRequest;
 import com.ragkb.repository.Bm25IndexCleaner;
+import com.ragkb.repository.DocumentRepository;
 import com.ragkb.repository.KnowledgeBaseRepository;
 import com.ragkb.repository.PgChunkDeletionRepository;
 
 @Service
 public class KnowledgeBaseService {
 
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeBaseService.class);
     private static final int NAME_MAX_LENGTH = 128;
     private static final int DESCRIPTION_MAX_LENGTH = 1024;
 
     private final KnowledgeBaseRepository repository;
     private final PgChunkDeletionRepository pgChunkDeletionRepository;
     private final Bm25IndexCleaner bm25IndexCleaner;
+    private final DocumentRepository documentRepository;
+    private final StorageProperties storageProperties;
 
     public KnowledgeBaseService(KnowledgeBaseRepository repository,
                                 PgChunkDeletionRepository pgChunkDeletionRepository,
-                                Bm25IndexCleaner bm25IndexCleaner) {
+                                Bm25IndexCleaner bm25IndexCleaner,
+                                DocumentRepository documentRepository,
+                                StorageProperties storageProperties) {
         this.repository = repository;
         this.pgChunkDeletionRepository = pgChunkDeletionRepository;
         this.bm25IndexCleaner = bm25IndexCleaner;
+        this.documentRepository = documentRepository;
+        this.storageProperties = storageProperties;
     }
 
     public List<KnowledgeBaseResponse> list() {
@@ -89,12 +103,51 @@ public class KnowledgeBaseService {
         if (!repository.existsById(kbId)) {
             throw new NotFoundException("Knowledge base not found: " + kbId);
         }
+        // Collect stored file paths before the document rows are cascade-deleted.
+        List<String> storagePaths = documentRepository.findStoragePathsByKbId(kbId);
         // Step 1: PostgreSQL rag_kb (child_chunk -> parent_chunk)
         pgChunkDeletionRepository.deleteByKbId(kbId);
         // Step 2: local BM25 index
         bm25IndexCleaner.removeByKbId(kbId);
         // Step 3: MySQL rag_meta metadata last (FK cascades remove dependents)
         repository.deleteById(kbId);
+        // Step 4: best-effort removal of uploaded files and their (now empty) directories
+        deleteStoredFilesQuietly(storagePaths);
+    }
+
+    private void deleteStoredFilesQuietly(List<String> storagePaths) {
+        if (storagePaths == null || storagePaths.isEmpty()) {
+            return;
+        }
+        Path root = Paths.get(storageProperties.getRoot()).toAbsolutePath().normalize();
+        for (String storagePath : storagePaths) {
+            if (storagePath == null || storagePath.isBlank()) {
+                continue;
+            }
+            try {
+                Path file = root.resolve(storagePath).normalize();
+                if (!file.startsWith(root)) {
+                    log.warn("Skipping stored file outside storage root: {}", storagePath);
+                    continue;
+                }
+                Files.deleteIfExists(file);
+                deleteEmptyDirectoryQuietly(file.getParent(), root);
+                deleteEmptyDirectoryQuietly(file.getParent() == null ? null : file.getParent().getParent(), root);
+            } catch (Exception ex) {
+                log.warn("Failed to delete stored file for storagePath={}: {}", storagePath, ex.getMessage());
+            }
+        }
+    }
+
+    private void deleteEmptyDirectoryQuietly(Path directory, Path root) {
+        if (directory == null || !directory.startsWith(root) || directory.equals(root)) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(directory);
+        } catch (Exception ignored) {
+            // Directory not empty (e.g. other documents) or already gone; leave it.
+        }
     }
 
     private String normalizeName(String rawName) {
