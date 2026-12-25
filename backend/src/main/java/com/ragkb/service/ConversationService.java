@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import com.ragkb.common.NotFoundException;
 import com.ragkb.dto.ChatCitation;
 import com.ragkb.dto.ConversationResponse;
+import com.ragkb.dto.MessageFeedbackRequest;
 import com.ragkb.dto.MessageResponse;
 import com.ragkb.dto.PageResponse;
 import com.ragkb.repository.ChatMessageRepository;
@@ -78,5 +79,20 @@ public class ConversationService {
             throw new IllegalArgumentException("title must be at most 255 characters");
         }
         chatSessionRepository.updateTitle(sessionId, trimmed);
+    }
+
+    /**
+     * Records answer feedback (UP/DOWN) on a message; overwrites any previous rating.
+     * Invalid rating -> 400, unknown messageId -> 404.
+     */
+    public void recordFeedback(String messageId, MessageFeedbackRequest request) {
+        String rating = request == null ? null : request.getRating();
+        if (!"UP".equals(rating) && !"DOWN".equals(rating)) {
+            throw new IllegalArgumentException("rating must be UP or DOWN");
+        }
+        int updated = chatMessageRepository.updateFeedback(messageId, rating);
+        if (updated == 0) {
+            throw new NotFoundException("Message not found: " + messageId);
+        }
     }
 }

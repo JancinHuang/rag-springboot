@@ -39,6 +39,15 @@ public class ChatMessageRepository {
     }
 
     /**
+     * Sets (or overwrites) the UP/DOWN feedback of a message.
+     * Returns the number of matched rows (MySQL reports matched rows by default).
+     */
+    public int updateFeedback(String messageId, String feedback) {
+        return mysqlJdbcTemplate.update(
+                "UPDATE chat_message SET feedback = ? WHERE id = ?", feedback, messageId);
+    }
+
+    /**
      * Inserts the assistant message, its citations and refreshes chat_session.updated_at
      * in a single MySQL transaction.
      */

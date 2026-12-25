@@ -61,6 +61,11 @@ app:
     sse-timeout-ms: 120000
     # Number of recent chat messages injected into the LLM prompt for the same session.
     history-messages: 6
+    # Optional LLM query rewrite before retrieval (application property, not an env var).
+    # When false (default) the original question is searched as-is; when true the rewritten
+    # query is used for retrieval only while the original question stays in the answer prompt
+    # and persisted messages. Failures fall back to the original question.
+    query-rewrite-enabled: false
   llm:
     # OpenAI-compatible chat completion settings (application properties, not env vars).
     connect-timeout-ms: 5000

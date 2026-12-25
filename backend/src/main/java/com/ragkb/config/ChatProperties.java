@@ -10,6 +10,8 @@ public class ChatProperties {
 
     private long sseTimeoutMs = 120000;
     private int historyMessages = 6;
+    /** Optional LLM query rewrite before retrieval; off by default. */
+    private boolean queryRewriteEnabled = false;
 
     public long getSseTimeoutMs() {
         return sseTimeoutMs;
@@ -25,5 +27,13 @@ public class ChatProperties {
 
     public void setHistoryMessages(int historyMessages) {
         this.historyMessages = historyMessages;
+    }
+
+    public boolean isQueryRewriteEnabled() {
+        return queryRewriteEnabled;
+    }
+
+    public void setQueryRewriteEnabled(boolean queryRewriteEnabled) {
+        this.queryRewriteEnabled = queryRewriteEnabled;
     }
 }

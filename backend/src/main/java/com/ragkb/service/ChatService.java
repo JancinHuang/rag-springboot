@@ -3,8 +3,10 @@ package com.ragkb.service;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -17,6 +19,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ragkb.chat.LlmClient;
 import com.ragkb.chat.LlmException;
 import com.ragkb.chat.LlmMessage;
@@ -52,6 +56,12 @@ public class ChatService {
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
     private static final int MAX_QUESTION_LENGTH = 2000;
     private static final int TITLE_MAX_LENGTH = 50;
+    private static final int MAX_REWRITE_QUERY_LENGTH = 200;
+    private static final int MAX_SUGGESTION_ANSWER_CHARS = 3000;
+    private static final int MAX_SUGGESTED_QUESTIONS = 3;
+    private static final int SUGGESTED_QUESTION_MAX_CHARS = 120;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final KnowledgeBaseRepository knowledgeBaseRepository;
     private final ChatSessionRepository chatSessionRepository;
@@ -181,9 +191,13 @@ public class ChatService {
                         "LLM is not configured: set LLM_MODEL, LLM_BASE_URL and LLM_API_KEY");
             }
 
+            // Optional query rewrite: only the retrieval query changes; the original question
+            // stays in the answer prompt, the persisted user message and the session title.
+            String retrievalQuery = rewriteQuery(question);
+
             RetrievalSearchRequest retrievalRequest = new RetrievalSearchRequest();
             retrievalRequest.setKbId(kbId);
-            retrievalRequest.setQuery(question);
+            retrievalRequest.setQuery(retrievalQuery);
             retrievalRequest.setMode(mode);
             retrievalRequest.setTopK(RetrievalService.DEFAULT_TOP_K);
             retrievalRequest.setRerankTopN(RetrievalService.DEFAULT_RERANK_TOP_N);
@@ -214,6 +228,8 @@ public class ChatService {
 
             // Success path: persist assistant message + citations, then retrieval telemetry.
             persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
+            // Best-effort follow-up suggestions for the done event; failures degrade to [].
+            List<String> suggestedQuestions = generateSuggestedQuestions(question, answer.toString());
             long totalMs = elapsedMs(startNanos);
             long ttftMs = firstDeltaNanos[0] < 0 ? 0L
                     : TimeUnit.NANOSECONDS.toMillis(firstDeltaNanos[0] - startNanos);
@@ -226,7 +242,7 @@ public class ChatService {
             }
             RetrievalTelemetry chatTelemetry = new RetrievalTelemetry(recallMs, rerankMs, ttftMs, totalMs);
             sendEvent(emitter, "done",
-                    new ChatDoneEvent(sessionId, assistantMessageId, chatTelemetry));
+                    new ChatDoneEvent(sessionId, assistantMessageId, chatTelemetry, suggestedQuestions));
             completeQuietly(emitter);
             log.info("Chat stream done: sessionId={}, messageId={}, mode={}, deltasChars={}, telemetry={}/{}/{}/{}",
                     sessionId, assistantMessageId, mode, answer.length(),
@@ -254,6 +270,151 @@ public class ChatService {
             sendErrorQuietly(emitter, 500, describe(ex));
             completeQuietly(emitter);
         }
+    }
+
+    /**
+     * Rewrites the question for retrieval when app.chat.query-rewrite-enabled=true.
+     * Any LLM failure or unusable output falls back to the original question.
+     */
+    private String rewriteQuery(String question) {
+        if (!chatProperties.isQueryRewriteEnabled()) {
+            return question;
+        }
+        try {
+            String raw = llmClient.complete(
+                    PromptBuilder.queryRewriteSystemPrompt(),
+                    PromptBuilder.queryRewriteUserPrompt(question));
+            String rewritten = parseRewriteOutput(raw);
+            if (rewritten.isEmpty() || rewritten.length() > MAX_REWRITE_QUERY_LENGTH) {
+                log.warn("Query rewrite returned unusable output; using original question: original={}",
+                        abbreviateForLog(question));
+                return question;
+            }
+            log.info("Query rewritten: original={} rewritten={}",
+                    abbreviateForLog(question), abbreviateForLog(rewritten));
+            return rewritten;
+        } catch (Exception ex) {
+            log.warn("Query rewrite failed; using original question: {}", describe(ex));
+            return question;
+        }
+    }
+
+    /**
+     * Extracts {"query": "..."} from the rewrite response; anything else is rejected so
+     * the caller falls back to the original question.
+     */
+    private String parseRewriteOutput(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.trim();
+        if (text.startsWith("```")) {
+            text = text.replaceAll("^```[a-zA-Z]*\\s*", "").replaceAll("\\s*```$", "");
+        }
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            log.warn("Query rewrite output is not a JSON object: {}", abbreviateForLog(raw));
+            return "";
+        }
+        try {
+            JsonNode root = objectMapper.readTree(text.substring(start, end + 1));
+            JsonNode queryNode = root == null ? null : root.path("query");
+            if (queryNode == null || !queryNode.isTextual()) {
+                log.warn("Query rewrite JSON has no query field: {}", abbreviateForLog(raw));
+                return "";
+            }
+            return cleanRewriteOutput(queryNode.asText());
+        } catch (Exception ex) {
+            log.warn("Failed to parse query rewrite JSON: {}", abbreviateForLog(raw));
+            return "";
+        }
+    }
+
+    private String cleanRewriteOutput(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw.trim()
+                .replaceAll("^[\"'`“”‘’]+|[\"'`“”‘’]+$", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    /**
+     * Generates 2-3 follow-up questions from the current question and answer using the
+     * non-streaming LLM endpoint. Returns an empty list on any failure (never throws).
+     */
+    private List<String> generateSuggestedQuestions(String question, String answer) {
+        try {
+            String answerSnippet = answer == null ? "" : answer;
+            if (answerSnippet.length() > MAX_SUGGESTION_ANSWER_CHARS) {
+                answerSnippet = answerSnippet.substring(0, MAX_SUGGESTION_ANSWER_CHARS);
+            }
+            String raw = llmClient.complete(
+                    PromptBuilder.suggestedQuestionsSystemPrompt(),
+                    PromptBuilder.suggestedQuestionsUserPrompt(question, answerSnippet));
+            List<String> parsed = parseSuggestedQuestions(raw);
+            if (parsed.isEmpty()) {
+                log.info("Suggested questions unavailable; using empty list");
+            }
+            return parsed;
+        } catch (Exception ex) {
+            log.warn("Suggested questions generation failed; returning empty list: {}", describe(ex));
+            return Collections.emptyList();
+        }
+    }
+
+    /** Parses a JSON string array tolerantly; any non-array/invalid output yields an empty list. */
+    private List<String> parseSuggestedQuestions(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Collections.emptyList();
+        }
+        String text = raw.trim();
+        if (text.startsWith("```")) {
+            text = text.replaceAll("^```[a-zA-Z]*\\s*", "").replaceAll("\\s*```$", "");
+        }
+        int start = text.indexOf('[');
+        int end = text.lastIndexOf(']');
+        if (start < 0 || end <= start) {
+            log.warn("Suggested questions output is not a JSON array: {}", abbreviateForLog(raw));
+            return Collections.emptyList();
+        }
+        try {
+            JsonNode array = objectMapper.readTree(text.substring(start, end + 1));
+            if (array == null || !array.isArray()) {
+                return Collections.emptyList();
+            }
+            Set<String> unique = new LinkedHashSet<>();
+            for (JsonNode node : array) {
+                if (!node.isTextual()) {
+                    continue;
+                }
+                String item = node.asText().replaceAll("\\s+", " ").trim();
+                if (item.isEmpty()) {
+                    continue;
+                }
+                if (item.length() > SUGGESTED_QUESTION_MAX_CHARS) {
+                    item = item.substring(0, SUGGESTED_QUESTION_MAX_CHARS);
+                }
+                unique.add(item);
+                if (unique.size() >= MAX_SUGGESTED_QUESTIONS) {
+                    break;
+                }
+            }
+            return new ArrayList<>(unique);
+        } catch (Exception ex) {
+            log.warn("Failed to parse suggested questions: {}", abbreviateForLog(raw));
+            return Collections.emptyList();
+        }
+    }
+
+    private String abbreviateForLog(String value) {
+        if (value == null) {
+            return "";
+        }
+        String singleLine = value.replaceAll("\\s+", " ").trim();
+        return singleLine.length() <= 200 ? singleLine : singleLine.substring(0, 200) + "...";
     }
 
     private void persistAssistantQuietly(String sessionId, String assistantMessageId, String content,

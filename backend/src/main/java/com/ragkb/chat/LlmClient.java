@@ -78,7 +78,7 @@ public class LlmClient {
             throw new LlmException(503, "LLM is not configured: set LLM_MODEL, LLM_BASE_URL and LLM_API_KEY");
         }
         String endpoint = baseUrl.replaceAll("/+$", "") + "/chat/completions";
-        String body = buildRequestJson(systemPrompt, history, userPrompt);
+        String body = buildRequestJson(systemPrompt, history, userPrompt, true);
         HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
                 .timeout(Duration.ofMillis(properties.getResponseTimeoutMs()))
                 .header("Content-Type", "application/json")
@@ -141,6 +141,58 @@ public class LlmClient {
         }
     }
 
+    /**
+     * Non-streaming chat completion (stream=false) without history: returns
+     * choices[0].message.content. Used for auxiliary calls such as query rewriting and
+     * suggested follow-up questions. Throws LlmException on configuration/HTTP/timeout/IO
+     * or response parsing failures.
+     */
+    public String complete(String systemPrompt, String userPrompt) {
+        if (!isConfigured()) {
+            throw new LlmException(503, "LLM is not configured: set LLM_MODEL, LLM_BASE_URL and LLM_API_KEY");
+        }
+        String endpoint = baseUrl.replaceAll("/+$", "") + "/chat/completions";
+        String body = buildRequestJson(systemPrompt, Collections.emptyList(), userPrompt, false);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
+                .timeout(Duration.ofMillis(properties.getResponseTimeoutMs()))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer " + apiKey)
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+
+        HttpResponse<String> response;
+        try {
+            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (HttpTimeoutException ex) {
+            throw new LlmException(504, "LLM request timed out: " + describe(ex), ex);
+        } catch (IOException ex) {
+            throw new LlmException(502, "LLM request IO error: " + describe(ex), ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new LlmException(500, "LLM request interrupted", ex);
+        }
+
+        int status = response.statusCode();
+        String responseBody = response.body() == null ? "" : response.body();
+        if (status < 200 || status >= 300) {
+            throw new LlmException(status, "LLM request failed: status=" + status
+                    + ", body=" + abbreviate(responseBody));
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(responseBody);
+        } catch (Exception ex) {
+            throw new LlmException(502, "LLM response is not valid JSON: " + abbreviate(responseBody), ex);
+        }
+        JsonNode error = root.path("error");
+        if (error.isObject()) {
+            throw new LlmException(502, "LLM response error: " + abbreviate(error.toString()));
+        }
+        JsonNode contentNode = root.path("choices").path(0).path("message").path("content");
+        return contentNode.isTextual() ? contentNode.asText() : "";
+    }
+
     private void handleChunk(String payload, Consumer<String> onDelta) {
         JsonNode root;
         try {
@@ -166,10 +218,11 @@ public class LlmClient {
         }
     }
 
-    private String buildRequestJson(String systemPrompt, List<LlmMessage> history, String userPrompt) {
+    private String buildRequestJson(String systemPrompt, List<LlmMessage> history, String userPrompt,
+                                    boolean stream) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", model);
-        root.put("stream", true);
+        root.put("stream", stream);
         root.put("enable_thinking", false);
         root.put("temperature", properties.getTemperature());
         ArrayNode messages = root.putArray("messages");

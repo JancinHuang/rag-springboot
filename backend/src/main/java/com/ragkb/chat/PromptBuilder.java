@@ -36,4 +36,37 @@ public final class PromptBuilder {
         sb.append("请仅依据以上参考资料回答问题，并用 [编号] 标注引用来源；资料不足时请说明。");
         return sb.toString();
     }
+
+    /**
+     * System prompt for the optional query rewrite step (used only when
+     * app.chat.query-rewrite-enabled=true). Structured JSON output keeps the small model
+     * from drifting into answering the question instead of rewriting it.
+     */
+    public static String queryRewriteSystemPrompt() {
+        return "你是检索查询改写助手，只负责把用户的口语化问题改写为适合知识库检索的查询语句，不要回答问题。"
+                + "要求：保留关键实体、专有名词、数字和限定条件；补全口语中省略的表达，"
+                + "去掉寒暄、语气词和与检索无关的指令；查询尽量简短，可只保留关键词或短语。"
+                + "只输出一个 JSON 对象，格式为 {\"query\": \"改写后的检索查询\"}，"
+                + "不要输出解释、Markdown 或任何其他文字。\n"
+                + "示例：\n"
+                + "用户问题：那个 ESP32 的功耗模式都有啥？\n"
+                + "输出：{\"query\": \"ESP32 低功耗模式有哪些\"}";
+    }
+
+    public static String queryRewriteUserPrompt(String question) {
+        return "用户问题：" + (question == null ? "" : question);
+    }
+
+    /** System prompt for generating suggested follow-up questions after an answer. */
+    public static String suggestedQuestionsSystemPrompt() {
+        return "你是知识库问答助手。请根据用户的问题和回答内容，提出 2 到 3 个用户接下来可能继续追问的问题。"
+                + "要求：每个问题简洁、具体、可以独立成句，不要重复原问题；"
+                + "紧扣回答中提到的概念、数据或步骤展开；"
+                + "只输出一个 JSON 字符串数组，例如 [\"问题一\", \"问题二\", \"问题三\"]，不要输出任何其他文字。";
+    }
+
+    public static String suggestedQuestionsUserPrompt(String question, String answer) {
+        return "用户问题：\n" + (question == null ? "" : question)
+                + "\n\n回答内容：\n" + (answer == null ? "" : answer);
+    }
 }

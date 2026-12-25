@@ -123,10 +123,21 @@ Request:
 Event order:
 1. `event: citations` — `data`: `{ "sessionId", "messageId", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }`
 2. `event: delta` (zero or more) — `data`: `{ "text": "string" }`
-3. `event: done` — `data`: `{ "sessionId", "messageId", "telemetry": { "recall_ms", "rerank_ms", "ttft_ms", "total_ms" } }`
+3. `event: done` — `data`: `{ "sessionId", "messageId", "telemetry": { "recall_ms", "rerank_ms", "ttft_ms", "total_ms" }, "suggestedQuestions": ["string"] }`
 4. `event: error` — `data`: `{ "code", "message" }`
 
 `ttft_ms` is measured from request receipt to the first `delta` event.
+
+`suggestedQuestions` contains 2-3 LLM-suggested follow-up questions derived from the current
+question and the final answer; it is always present and is `[]` when generation fails or yields
+nothing usable. Suggestion generation runs before the `done` event is sent, so `total_ms`
+includes it.
+
+Optional query rewriting: when the application property `app.chat.query-rewrite-enabled` is
+`true`, the question is rewritten by the LLM before retrieval and the rewritten query is used
+for retrieval only. The original question is still used in the answer prompt, the session
+title, the persisted user message (`chat_message.content`) and `retrieval_log.query_text`.
+Rewrite failure or unusable output falls back to the original question. Default is `false`.
 
 ### Conversations
 
@@ -139,6 +150,12 @@ Event order:
 
 `ConversationResponse`: `{ "id", "kbId", "title", "createdAt", "updatedAt" }`.
 `MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }`.
+
+### Messages
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/v1/messages/{messageId}/feedback` | Save (or overwrite) feedback on a message: body `{ "rating": "UP" | "DOWN" }`; rating must be exactly `UP` or `DOWN` (otherwise 400); unknown messageId -> 404; stores the value in `chat_message.feedback`; returns `ApiResponse.ok(null)` |
 
 ## Telemetry fields (required everywhere retrieval is logged)
 
