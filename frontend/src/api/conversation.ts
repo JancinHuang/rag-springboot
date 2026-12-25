@@ -24,3 +24,7 @@ export async function messages(sessionId: string): Promise<MessageResponse[]> {
 export async function remove(sessionId: string): Promise<void> {
   await request.delete(`/api/v1/conversations/${encodeURIComponent(sessionId)}`)
 }
+
+export async function rename(sessionId: string, title: string): Promise<void> {
+  await request.put(`/api/v1/conversations/${encodeURIComponent(sessionId)}`, { title })
+}

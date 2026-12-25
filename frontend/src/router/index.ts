@@ -47,10 +47,10 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '文档管理' },
       },
       {
+        // Conversation management lives in the chat sidebar; old links fall through
+        // to the catch-all redirect below (/admin/knowledge-bases).
         path: 'conversations',
-        name: 'ConversationList',
-        component: () => import('@/views/admin/ConversationList.vue'),
-        meta: { requiresAuth: true, title: '会话记录' },
+        redirect: '/admin/knowledge-bases',
       },
       {
         path: 'retrieval',

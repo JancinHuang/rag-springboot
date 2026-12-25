@@ -5,14 +5,18 @@ import {
   MenuFoldIcon,
   MenuUnfoldIcon,
   MoonIcon,
+  MoreIcon,
   SearchIcon,
   SunnyIcon,
 } from 'tdesign-icons-vue-next'
 import {
   Button,
+  Dialog,
+  Dropdown,
   Empty,
   Input,
   MessagePlugin,
+  Popconfirm,
   Select,
   Skeleton,
   Tooltip,
@@ -20,6 +24,7 @@ import {
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
+import * as conversationApi from '@/api/conversation'
 import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage, useKbStore } from '@/stores/kb'
@@ -119,6 +124,100 @@ function handleSelectConversation(conversation: ConversationResponse): void {
       MessagePlugin.error(toErrorMessage(error))
     }
   })()
+}
+
+// Per-conversation actions (hover "..." menu): rename dialog + delete popconfirm.
+const CONVERSATION_MENU_OPTIONS = [
+  { content: '重命名', value: 'rename' },
+  { content: '删除', value: 'delete', theme: 'error' as const },
+]
+
+const renameVisible = ref(false)
+const renameTarget = ref<ConversationResponse | null>(null)
+const renameTitle = ref('')
+const renameSubmitting = ref(false)
+
+const deleteTarget = ref<ConversationResponse | null>(null)
+
+function handleConversationMenu(item: { value?: unknown }, conversation: ConversationResponse): void {
+  if (chatStore.streaming) {
+    MessagePlugin.info('正在回答中，请稍候')
+    return
+  }
+  const action = String(item?.value ?? '')
+  if (action === 'rename') {
+    renameTarget.value = conversation
+    renameTitle.value = conversation.title
+    renameVisible.value = true
+  } else if (action === 'delete') {
+    deleteTarget.value = conversation
+  }
+}
+
+function closeRenameDialog(): void {
+  if (renameSubmitting.value) {
+    return
+  }
+  renameVisible.value = false
+  renameTarget.value = null
+}
+
+async function submitRename(): Promise<void> {
+  const target = renameTarget.value
+  if (!target || renameSubmitting.value) {
+    return
+  }
+  const title = renameTitle.value.trim()
+  if (!title) {
+    MessagePlugin.warning('会话标题不能为空')
+    return
+  }
+  if (title.length > 255) {
+    MessagePlugin.warning('会话标题不能超过 255 个字符')
+    return
+  }
+  renameSubmitting.value = true
+  try {
+    await conversationApi.rename(target.id, title)
+    renameVisible.value = false
+    renameTarget.value = null
+    await conversationStore.load()
+    MessagePlugin.success('重命名成功')
+  } catch (error) {
+    MessagePlugin.error(toErrorMessage(error))
+  } finally {
+    renameSubmitting.value = false
+  }
+}
+
+async function confirmDelete(): Promise<void> {
+  const target = deleteTarget.value
+  if (!target) {
+    return
+  }
+  try {
+    await conversationStore.remove(target.id)
+    deleteTarget.value = null
+    if (chatStore.sessionId === target.id) {
+      chatStore.startNewChat()
+      if (route.path !== '/chat') {
+        void router.push('/chat')
+      }
+    }
+    MessagePlugin.success('会话已删除')
+  } catch (error) {
+    MessagePlugin.error(toErrorMessage(error))
+  }
+}
+
+function handleDeleteVisibleChange(visible: boolean, conversation: ConversationResponse): void {
+  if (
+    !visible &&
+    deleteTarget.value?.id === conversation.id &&
+    conversationStore.removing !== conversation.id
+  ) {
+    deleteTarget.value = null
+  }
 }
 
 /** Keeps the chat state in sync with the /chat/:sessionId URL (incl. deep links). */
@@ -319,6 +418,41 @@ onMounted(async () => {
                   </p>
                   <p class="chat-history__time">{{ fromNow(conversation.updatedAt) }}</p>
                 </div>
+                <Dropdown
+                  :options="CONVERSATION_MENU_OPTIONS"
+                  trigger="click"
+                  placement="bottom-right"
+                  @click="(item) => handleConversationMenu(item, conversation)"
+                >
+                  <Button
+                    :id="`conv-more-${conversation.id}`"
+                    variant="text"
+                    shape="square"
+                    size="small"
+                    class="chat-history__more"
+                    aria-label="会话操作"
+                    title="更多操作"
+                    @click.stop
+                    @keydown.stop
+                  >
+                    <template #icon><MoreIcon /></template>
+                  </Button>
+                </Dropdown>
+                <Popconfirm
+                  theme="danger"
+                  content="删除会话及其消息（检索日志保留）"
+                  :confirm-btn="{
+                    content: '删除',
+                    theme: 'danger',
+                    loading: conversationStore.removing === conversation.id,
+                  }"
+                  :visible="deleteTarget?.id === conversation.id"
+                  placement="bottom-right"
+                  @confirm="confirmDelete"
+                  @visible-change="(visible) => handleDeleteVisibleChange(visible, conversation)"
+                >
+                  <span class="chat-history__delete-anchor" aria-hidden="true" />
+                </Popconfirm>
               </li>
             </ul>
           </div>
@@ -329,6 +463,23 @@ onMounted(async () => {
         <RouterView />
       </main>
     </div>
+
+    <Dialog
+      v-model:visible="renameVisible"
+      header="重命名会话"
+      width="440px"
+      :confirm-btn="{ content: '保存', loading: renameSubmitting }"
+      @confirm="submitRename"
+      @close="closeRenameDialog"
+    >
+      <Input
+        v-model="renameTitle"
+        :maxlength="255"
+        placeholder="请输入会话标题"
+        aria-label="会话标题"
+        @enter="submitRename"
+      />
+    </Dialog>
   </div>
 </template>
 
@@ -517,6 +668,7 @@ onMounted(async () => {
 }
 
 .chat-history__item {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -572,6 +724,31 @@ onMounted(async () => {
   color: var(--td-text-color-placeholder);
   font-size: 12px;
   line-height: 16px;
+}
+
+.chat-history__more {
+  flex: none;
+  align-self: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+/* Invisible anchor for the delete Popconfirm, sitting where the "..." button is. */
+.chat-history__delete-anchor {
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.chat-history__item:hover .chat-history__more,
+.chat-history__item:focus-within .chat-history__more,
+.chat-history__more:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .chat-main {

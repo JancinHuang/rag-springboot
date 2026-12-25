@@ -22,7 +22,6 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { path: '/admin/knowledge-bases', label: '知识库', icon: BookOpenIcon },
-  { path: '/admin/conversations', label: '会话记录', icon: ChatIcon },
   { path: '/admin/retrieval', label: '检索调试', icon: SearchIcon },
 ]
 
