@@ -21,6 +21,7 @@ import com.ragkb.common.PayloadTooLargeException;
 import com.ragkb.common.UnsupportedFileTypeException;
 import com.ragkb.config.StorageProperties;
 import com.ragkb.dto.DocumentChunkResponse;
+import com.ragkb.dto.DocumentFile;
 import com.ragkb.dto.DocumentRecord;
 import com.ragkb.dto.DocumentResponse;
 import com.ragkb.dto.PageResponse;
@@ -166,6 +167,23 @@ public class DocumentService {
             throw new NotFoundException("Document not found: " + docId);
         }
         return pgChunkRepository.findParentChunksWithChildCount(docId);
+    }
+
+    /**
+     * Resolves the stored original file (PDF/DOCX) for inline preview or download.
+     */
+    public DocumentFile getFile(String docId) {
+        DocumentRecord record = documentRepository.findById(docId)
+                .orElseThrow(() -> new NotFoundException("Document not found: " + docId));
+        if (record.getStoragePath() == null || record.getStoragePath().isBlank()) {
+            throw new NotFoundException("Document file not found: " + docId);
+        }
+        Path root = Paths.get(storageProperties.getRoot()).toAbsolutePath().normalize();
+        Path file = root.resolve(record.getStoragePath()).normalize();
+        if (!file.startsWith(root) || !Files.isRegularFile(file)) {
+            throw new NotFoundException("Document file not found: " + docId);
+        }
+        return new DocumentFile(file, record.getFilename(), record.getMimeType(), record.getSizeBytes());
     }
 
     /**

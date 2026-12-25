@@ -1,8 +1,14 @@
 package com.ragkb.controller;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,6 +21,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.ragkb.common.ApiResponse;
 import com.ragkb.dto.DocumentChunkResponse;
+import com.ragkb.dto.DocumentFile;
 import com.ragkb.dto.DocumentResponse;
 import com.ragkb.dto.PageResponse;
 import com.ragkb.service.DocumentService;
@@ -59,5 +66,31 @@ public class DocumentController {
     @GetMapping("/documents/{docId}/chunks")
     public ApiResponse<List<DocumentChunkResponse>> chunks(@PathVariable String docId) {
         return ApiResponse.ok(documentService.listChunks(docId));
+    }
+
+    /**
+     * Streams the original uploaded file. Default is inline (browser PDF viewer);
+     * ?download=true forces an attachment download. Unknown document/file -> 404.
+     */
+    @GetMapping("/documents/{docId}/file")
+    public ResponseEntity<Resource> file(@PathVariable String docId,
+                                         @RequestParam(defaultValue = "false") boolean download) {
+        DocumentFile file = documentService.getFile(docId);
+        MediaType mediaType;
+        try {
+            mediaType = MediaType.parseMediaType(file.getMimeType());
+        } catch (Exception ex) {
+            mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        }
+        ContentDisposition disposition = (download
+                ? ContentDisposition.attachment()
+                : ContentDisposition.inline())
+                .filename(file.getFilename(), StandardCharsets.UTF_8)
+                .build();
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .contentLength(file.getSizeBytes())
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .body(new FileSystemResource(file.getPath()));
     }
 }
