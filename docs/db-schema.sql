@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS chat_message (
     content       MEDIUMTEXT   NOT NULL,
     mode          VARCHAR(32)           DEFAULT NULL,    -- VECTOR|BM25|HYBRID_RRF|HYBRID_RRF_RERANK
     feedback      VARCHAR(8)            DEFAULT NULL,    -- UP|DOWN (answer feedback, nullable)
+    suggested_questions TEXT            DEFAULT NULL,    -- JSON string array (assistant follow-up questions)
     created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     KEY idx_message_session (session_id, created_at),

@@ -150,7 +150,7 @@ Rewrite failure or unusable output falls back to the original question. Default 
 | PUT | `/api/v1/conversations/{sessionId}` | Rename session: body `{ "title": "string" }`; `title` is trimmed, must be non-blank and at most 255 characters (otherwise 400); unknown session -> 404; returns `ApiResponse.ok(null)` |
 
 `ConversationResponse`: `{ "id", "kbId", "title", "createdAt", "updatedAt" }`.
-`MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "feedback", "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (`feedback` is `"UP"`, `"DOWN"` or `null`).
+`MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "feedback", "suggestedQuestions": ["string"], "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (`feedback` is `"UP"`, `"DOWN"` or `null`; `suggestedQuestions` is persisted for assistant messages and is `[]` when none).
 
 ### Messages
 

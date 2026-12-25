@@ -16,6 +16,8 @@ public class MessageResponse {
     private String mode;
     /** "UP", "DOWN" or null (answer feedback stored on chat_message.feedback). */
     private String feedback;
+    /** Follow-up questions stored for an assistant message (empty when none). */
+    private List<String> suggestedQuestions = new ArrayList<>();
     private LocalDateTime createdAt;
     private List<ChatCitation> citations = new ArrayList<>();
 
@@ -65,6 +67,14 @@ public class MessageResponse {
 
     public void setFeedback(String feedback) {
         this.feedback = feedback;
+    }
+
+    public List<String> getSuggestedQuestions() {
+        return suggestedQuestions;
+    }
+
+    public void setSuggestedQuestions(List<String> suggestedQuestions) {
+        this.suggestedQuestions = suggestedQuestions == null ? new ArrayList<>() : suggestedQuestions;
     }
 
     public LocalDateTime getCreatedAt() {

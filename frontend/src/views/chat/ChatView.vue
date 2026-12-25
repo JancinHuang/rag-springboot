@@ -154,6 +154,17 @@ function handleStop(): void {
   focusInput()
 }
 
+/** Suggested follow-up questions for a message: live store value for the latest answer, persisted otherwise. */
+function suggestionsFor(message: MessageResponse): string[] {
+  if (message.role === 'user') {
+    return []
+  }
+  if (message.id === chatStore.lastAssistantMessageId && chatStore.lastSuggestedQuestions.length) {
+    return chatStore.lastSuggestedQuestions
+  }
+  return message.suggestedQuestions ?? []
+}
+
 /** Suggested follow-up chip: fill the composer and send immediately. */
 async function askSuggested(question: string): Promise<void> {
   if (chatStore.streaming) {
@@ -350,17 +361,13 @@ watch(
             </details>
 
             <div
-              v-if="
-                message.role !== 'user' &&
-                message.id === chatStore.lastAssistantMessageId &&
-                chatStore.lastSuggestedQuestions.length
-              "
+              v-if="message.role !== 'user' && suggestionsFor(message).length"
               class="chat-suggestions"
             >
               <span class="chat-suggestions__label">继续追问</span>
               <div class="chat-suggestions__chips">
                 <button
-                  v-for="(question, index) in chatStore.lastSuggestedQuestions"
+                  v-for="(question, index) in suggestionsFor(message)"
                   :key="`${message.id}-suggestion-${index}`"
                   type="button"
                   class="chat-suggestion"

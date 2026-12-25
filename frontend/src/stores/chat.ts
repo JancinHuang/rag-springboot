@@ -177,6 +177,7 @@ export const useChatStore = defineStore('chat', () => {
               mode,
               createdAt: new Date().toISOString(),
               citations: streamingCitations.value,
+              suggestedQuestions: payload.suggestedQuestions ?? [],
             })
             streamingContent.value = ''
             streamingCitations.value = []

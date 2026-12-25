@@ -12,6 +12,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ragkb.chat.LlmMessage;
 import com.ragkb.dto.ChatCitation;
 import com.ragkb.dto.MessageResponse;
@@ -21,6 +23,10 @@ import com.ragkb.dto.MessageResponse;
  */
 @Repository
 public class ChatMessageRepository {
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
+    };
 
     private final JdbcTemplate mysqlJdbcTemplate;
     private final TransactionTemplate mysqlTransactionTemplate;
@@ -52,11 +58,15 @@ public class ChatMessageRepository {
      * in a single MySQL transaction.
      */
     public void insertAssistantWithCitations(String id, String sessionId, String content,
-                                             String mode, List<ChatCitation> citations) {
+                                             String mode, List<ChatCitation> citations,
+                                             String suggestedQuestionsJson) {
         mysqlTransactionTemplate.executeWithoutResult(status -> {
             mysqlJdbcTemplate.update(
-                    "INSERT INTO chat_message (id, session_id, role, content, mode) VALUES (?, ?, 'assistant', ?, ?)",
-                    id, sessionId, content == null ? "" : content, mode);
+                    "INSERT INTO chat_message (id, session_id, role, content, mode, suggested_questions) "
+                            + "VALUES (?, ?, 'assistant', ?, ?, ?)",
+                    id, sessionId, content == null ? "" : content, mode,
+                    suggestedQuestionsJson == null || suggestedQuestionsJson.isBlank()
+                            ? null : suggestedQuestionsJson);
             if (citations != null && !citations.isEmpty()) {
                 List<Object[]> rows = new ArrayList<>(citations.size());
                 for (ChatCitation citation : citations) {
@@ -99,8 +109,8 @@ public class ChatMessageRepository {
 
     public List<MessageResponse> findMessagesBySessionId(String sessionId) {
         return mysqlJdbcTemplate.query(
-                "SELECT id, session_id, role, content, mode, feedback, created_at FROM chat_message "
-                        + "WHERE session_id = ? ORDER BY created_at ASC, id ASC",
+                "SELECT id, session_id, role, content, mode, feedback, suggested_questions, created_at "
+                        + "FROM chat_message WHERE session_id = ? ORDER BY created_at ASC, id ASC",
                 (rs, rowNum) -> {
                     MessageResponse row = new MessageResponse();
                     row.setId(rs.getString("id"));
@@ -109,11 +119,24 @@ public class ChatMessageRepository {
                     row.setContent(rs.getString("content"));
                     row.setMode(rs.getString("mode"));
                     row.setFeedback(rs.getString("feedback"));
+                    row.setSuggestedQuestions(parseStringList(rs.getString("suggested_questions")));
                     Timestamp created = rs.getTimestamp("created_at");
                     row.setCreatedAt(created == null ? null : created.toLocalDateTime());
                     return row;
                 },
                 sessionId);
+    }
+
+    private List<String> parseStringList(String json) {
+        if (json == null || json.isBlank()) {
+            return new ArrayList<>();
+        }
+        try {
+            List<String> values = OBJECT_MAPPER.readValue(json, STRING_LIST);
+            return values == null ? new ArrayList<>() : values;
+        } catch (Exception ex) {
+            return new ArrayList<>();
+        }
     }
 
     public Map<String, List<ChatCitation>> findCitationsByMessageIds(List<String> messageIds) {

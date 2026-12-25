@@ -72,11 +72,13 @@ Copy-Item .env.example .env
 
 1. 创建 MySQL 数据库 `rag_meta` 与 PostgreSQL 数据库 `rag_kb`（名称按 `.env` 为准）。
 2. 执行 `docs/db-schema.sql`：MySQL 部分在 `rag_meta` 执行，PostgreSQL 部分在 `rag_kb` 执行（确保 `CREATE EXTENSION vector` 可用）。
-3. 若数据库是在 `chat_message.feedback` 列加入之前创建的，额外执行一次：
+3. 若数据库是在 `chat_message.feedback` / `suggested_questions` 列加入之前创建的，额外执行对应迁移：
 
 ```sql
 -- docs/migrations/001_add_chat_message_feedback.sql
 ALTER TABLE chat_message ADD COLUMN feedback VARCHAR(8) DEFAULT NULL AFTER mode;
+-- docs/migrations/002_add_chat_message_suggested_questions.sql
+ALTER TABLE chat_message ADD COLUMN suggested_questions TEXT DEFAULT NULL AFTER feedback;
 ```
 
 ### 4. 启动依赖服务
@@ -150,6 +152,6 @@ python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp3
 
 - 未实现登录鉴权与用户角色，管理端接口默认仅用于本地演示。
 - PDF 原文接口以完整文件流返回（未实现 HTTP Range），超大 PDF 的分段加载未优化；DOCX 暂不支持在线预览，仅支持下载。
-- 推荐追问仅针对当前会话最近一次回答（不落库）；检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
+- 推荐追问在回答完成时同步生成（会纳入 `done.telemetry.total_ms`），生成失败降级为空数组；结果随 assistant 消息落库（`chat_message.suggested_questions`），历史会话也会显示。检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
 - 反馈提交后可通过消息接口返回的 `feedback` 字段恢复高亮；不支持取消反馈（可重复提交覆盖为另一值）。
 - Embedding（Ollama）与 Reranker 为本地外部服务，演示前请通过 `/api/v1/health` 确认可达。

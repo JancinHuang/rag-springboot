@@ -226,10 +226,11 @@ public class ChatService {
                 sendEvent(emitter, "delta", new ChatDeltaEvent(text));
             });
 
-            // Success path: persist assistant message + citations, then retrieval telemetry.
-            persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
-            // Best-effort follow-up suggestions for the done event; failures degrade to [].
+            // Success path: generate follow-up suggestions (best-effort, [] on failure), then
+            // persist the assistant message + citations + suggestions, then retrieval telemetry.
             List<String> suggestedQuestions = generateSuggestedQuestions(question, answer.toString());
+            persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
+                    suggestedQuestions);
             long totalMs = elapsedMs(startNanos);
             long ttftMs = firstDeltaNanos[0] < 0 ? 0L
                     : TimeUnit.NANOSECONDS.toMillis(firstDeltaNanos[0] - startNanos);
@@ -251,21 +252,24 @@ public class ChatService {
         } catch (ClientDisconnectedException ex) {
             log.info("Chat client disconnected: sessionId={}", sessionId);
             if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
+                        Collections.emptyList());
             }
             completeQuietly(emitter);
         } catch (LlmException ex) {
             log.warn("Chat stream failed: sessionId={}, code={}, message={}",
                     sessionId, ex.getCode(), ex.getMessage());
             if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
+                        Collections.emptyList());
             }
             sendErrorQuietly(emitter, ex.getCode(), ex.getMessage());
             completeQuietly(emitter);
         } catch (Exception ex) {
             log.error("Chat stream error: sessionId={}: {}", sessionId, describe(ex));
             if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations);
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
+                        Collections.emptyList());
             }
             sendErrorQuietly(emitter, 500, describe(ex));
             completeQuietly(emitter);
@@ -418,13 +422,27 @@ public class ChatService {
     }
 
     private void persistAssistantQuietly(String sessionId, String assistantMessageId, String content,
-                                         RetrievalMode mode, List<ChatCitation> citations) {
+                                         RetrievalMode mode, List<ChatCitation> citations,
+                                         List<String> suggestedQuestions) {
         try {
             chatMessageRepository.insertAssistantWithCitations(
-                    assistantMessageId, sessionId, content, mode.name(), citations);
+                    assistantMessageId, sessionId, content, mode.name(), citations,
+                    suggestedQuestionsJson(suggestedQuestions));
         } catch (Exception ex) {
             log.error("Failed to persist assistant turn/citations: sessionId={}, messageId={}: {}",
                     sessionId, assistantMessageId, describe(ex));
+        }
+    }
+
+    private String suggestedQuestionsJson(List<String> suggestedQuestions) {
+        if (suggestedQuestions == null || suggestedQuestions.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(suggestedQuestions);
+        } catch (Exception ex) {
+            log.warn("Failed to serialize suggested questions: {}", describe(ex));
+            return null;
         }
     }
 

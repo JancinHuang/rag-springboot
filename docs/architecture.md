@@ -133,7 +133,10 @@ flowchart LR
 - **Suggested questions**: generated after the answer completes and before the `done` event from
   the question + answer (answer truncated to 3000 chars); parsed tolerantly (JSON array, dedupe,
   max 3). Any failure degrades to `suggestedQuestions: []`. Suggestion generation time is included
-  in `done.telemetry.total_ms`. Suggested questions are not persisted (latest answer only).
+  in `done.telemetry.total_ms`. Suggestions are persisted as a JSON array in
+  `chat_message.suggested_questions` together with the assistant message and returned by
+  `GET /api/v1/conversations/{id}/messages`, so historical answers keep their follow-up chips.
+  Existing databases need `docs/migrations/002_add_chat_message_suggested_questions.sql`.
 
 ### 2.5 Admin observability: dashboard, retrieval logs, system settings, health
 
