@@ -15,8 +15,8 @@ import { computed, onMounted } from 'vue'
 import CitationList from '@/components/CitationList.vue'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage, useKbStore } from '@/stores/kb'
-import type { MessageResponse } from '@/types/api'
 import { formatDateTime, formatTime, fromNow } from '@/utils/datetime'
+import { renderMarkdown } from '@/utils/markdown'
 
 const conversationStore = useConversationStore()
 const kbStore = useKbStore()
@@ -53,19 +53,6 @@ async function confirmRemove(sessionId: string): Promise<void> {
   } catch (error) {
     reportError(error)
   }
-}
-
-/**
- * Minimal plain-text cleanup for assistant output (no markdown dependency):
- * strip `**` bold markers and turn "- " line bullets into "• ".
- */
-function messageText(message: MessageResponse): string {
-  if (message.role === 'user') {
-    return message.content
-  }
-  return message.content
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/^(\s*)-\s+/gm, '$1• ')
 }
 
 onMounted(async () => {
@@ -205,7 +192,14 @@ onMounted(async () => {
               </span>
               <div class="conv-msg">
                 <div class="conv-msg__bubble">
-                  <p class="conv-msg__content">{{ messageText(message) }}</p>
+                  <p v-if="message.role === 'user'" class="conv-msg__content">
+                    {{ message.content }}
+                  </p>
+                  <div
+                    v-else
+                    class="conv-msg__content markdown-body"
+                    v-html="renderMarkdown(message.content)"
+                  ></div>
                 </div>
                 <div class="conv-msg__meta">
                   <Tooltip :content="formatDateTime(message.createdAt)">
@@ -456,8 +450,12 @@ onMounted(async () => {
 
 .conv-msg__content {
   margin: 0;
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Plain-text user bubbles keep their line breaks; markdown bodies use .markdown-body styles. */
+.conv-msg__content:not(.markdown-body) {
+  white-space: pre-wrap;
 }
 
 .conv-msg__meta {

@@ -17,8 +17,9 @@ import CitationList from '@/components/CitationList.vue'
 import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage } from '@/stores/kb'
-import type { MessageResponse, RetrievalMode } from '@/types/api'
+import type { RetrievalMode } from '@/types/api'
 import { formatDateTime, formatTime } from '@/utils/datetime'
+import { renderMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,21 +37,11 @@ const mode = ref<RetrievalMode>('HYBRID_RRF_RERANK')
 const input = ref('')
 const messagesRef = ref<HTMLElement | null>(null)
 
-const streamingText = computed(() => assistantText(chatStore.streamingContent))
+// Incomplete markdown while streaming is tolerated by markdown-it (rendered as literal text).
+const streamingHtml = computed(() => renderMarkdown(chatStore.streamingContent))
 const canSend = computed(
   () => !chatStore.streaming && input.value.trim().length > 0 && !!chatStore.selectedKbId,
 )
-
-/** Same lightweight plain-text cleanup as the admin conversation page. */
-function assistantText(content: string): string {
-  return content
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/^(\s*)-\s+/gm, '$1• ')
-}
-
-function messageText(message: MessageResponse): string {
-  return message.role === 'user' ? message.content : assistantText(message.content)
-}
 
 async function handleSend(): Promise<void> {
   if (chatStore.streaming) {
@@ -125,7 +116,14 @@ watch(
           </span>
           <div class="chat-msg">
             <div class="chat-msg__bubble">
-              <p class="chat-msg__content">{{ messageText(message) }}</p>
+              <p v-if="message.role === 'user'" class="chat-msg__content">
+                {{ message.content }}
+              </p>
+              <div
+                v-else
+                class="chat-msg__content markdown-body"
+                v-html="renderMarkdown(message.content)"
+              ></div>
             </div>
             <div class="chat-msg__meta">
               <Tooltip :content="formatDateTime(message.createdAt)">
@@ -159,10 +157,17 @@ watch(
         <div v-if="chatStore.streaming" class="chat-msg-row chat-msg-row--assistant">
           <span class="chat-msg__avatar"><ChatIcon /></span>
           <div class="chat-msg">
-            <div class="chat-msg__bubble">
-              <p class="chat-msg__content">
-                <template v-if="streamingText">{{ streamingText }}</template>
-                <span v-else class="chat-msg__waiting">正在检索并生成回答…</span>
+            <div
+              class="chat-msg__bubble"
+              :class="{ 'chat-msg__bubble--streaming': !!streamingHtml }"
+            >
+              <div
+                v-if="streamingHtml"
+                class="chat-msg__content markdown-body"
+                v-html="streamingHtml"
+              ></div>
+              <p v-else class="chat-msg__content">
+                <span class="chat-msg__waiting">正在检索并生成回答…</span>
                 <span class="chat-msg__cursor" aria-hidden="true" />
               </p>
             </div>
@@ -314,8 +319,12 @@ watch(
 
 .chat-msg__content {
   margin: 0;
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Plain-text user bubbles keep their line breaks; markdown bodies use .markdown-body styles. */
+.chat-msg__content:not(.markdown-body) {
+  white-space: pre-wrap;
 }
 
 .chat-msg__waiting {
@@ -323,6 +332,18 @@ watch(
 }
 
 .chat-msg__cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background-color: var(--td-brand-color);
+  animation: chat-cursor-blink 1s steps(2, start) infinite;
+}
+
+/* Streaming markdown: the blinking cursor rides at the end of the last block. */
+.chat-msg__bubble--streaming .markdown-body > :last-child::after {
+  content: '';
   display: inline-block;
   width: 2px;
   height: 1em;
