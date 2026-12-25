@@ -34,6 +34,30 @@ md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
   return self.renderToken(tokens, idx, options)
 }
 
+// LLM reference markers like [1], [2][13], [1,2] or [1-3] are hidden: sources are
+// shown as document-level chips under the answer. Applied only to plain text tokens,
+// so code blocks / inline code (e.g. arr[1]) keep their brackets.
+const CITATION_MARKER = /\[\d+(?:\s*[,，、\-–~]\s*\d+)*\]/g
+
+export function stripCitationMarkers(text: string | null | undefined): string {
+  if (!text) {
+    return ''
+  }
+  return text
+    .replace(CITATION_MARKER, '')
+    .replace(/[ \t]+([，。；：、！？,.;:!?])/g, '$1')
+    .replace(/([\u4e00-\u9fff])[ \t]+(?=[\u4e00-\u9fff])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+$/gm, '')
+}
+
+const defaultTextRule = md.renderer.rules.text
+md.renderer.rules.text = (tokens, idx, options, env, self) => {
+  const token = tokens[idx]
+  token.content = stripCitationMarkers(token.content)
+  return defaultTextRule ? defaultTextRule(tokens, idx, options, env, self) : md.utils.escapeHtml(token.content)
+}
+
 export function renderMarkdown(content: string | null | undefined): string {
   if (!content) {
     return ''

@@ -1,141 +1,179 @@
 <script setup lang="ts">
-import { Button, Dialog, Empty, Skeleton, Tag, Tooltip } from 'tdesign-vue-next'
-import { ref } from 'vue'
+import { FileIcon, FilePdfIcon } from 'tdesign-icons-vue-next'
+import { Button, Dialog, Empty, Skeleton, Tooltip } from 'tdesign-vue-next'
+import { computed, ref, watch } from 'vue'
 
 import * as documentApi from '@/api/document'
-import { toErrorMessage } from '@/stores/kb'
-import type { ChatCitation, DocumentChunkResponse } from '@/types/api'
+import type { ChatCitation } from '@/types/api'
+import {
+  documentMime,
+  documentName,
+  ensureCitationMeta,
+  ensureDocumentInfo,
+} from '@/utils/citationMeta'
+import { groupCitationsByDocument } from '@/utils/citations'
 
 const props = defineProps<{
   citations: ChatCitation[]
+  /** Knowledge base of the conversation; used to resolve document names from its list. */
+  kbId?: string
 }>()
 
 const visible = ref(false)
-const active = ref<ChatCitation | null>(null)
-const chunk = ref<DocumentChunkResponse | null>(null)
+const activeDocId = ref<string | null>(null)
 const loading = ref(false)
-const error = ref<string | null>(null)
 
-// Cache chunks per docId for this list instance: all citations in one message
-// usually point at the same document.
-let cachedDocId = ''
-let cachedChunks: DocumentChunkResponse[] = []
+watch(
+  [() => props.kbId, () => props.citations],
+  ([kbId, citations]) => {
+    if (citations && citations.length) {
+      ensureCitationMeta(kbId, citations)
+    }
+  },
+  { immediate: true },
+)
 
-function citationLabel(citation: ChatCitation): string {
-  return `[${citation.rank}] ${citation.parentId.slice(0, 8)} · chunk#${citation.chunkIndex}`
+// One source chip per cited document (a single PDF -> a single chip; several PDFs -> one each).
+const docGroups = computed(() => groupCitationsByDocument(props.citations))
+
+const activeGroup = computed(
+  () => docGroups.value.find((group) => group.docId === activeDocId.value) ?? null,
+)
+const activeMime = computed(() =>
+  activeDocId.value ? documentMime(activeDocId.value) : '',
+)
+const activeIsPdf = computed(() => activeMime.value === 'application/pdf')
+const activeFileUrl = computed(() =>
+  activeDocId.value ? documentApi.fileUrl(activeDocId.value) : '',
+)
+const activeDownloadUrl = computed(() =>
+  activeDocId.value ? documentApi.fileUrl(activeDocId.value, true) : '',
+)
+
+function citationTooltip(docId: string): string {
+  return `来源：${documentName(docId)} · 点击查看原文`
 }
 
-function citationTooltip(citation: ChatCitation): string {
-  return `parentId: ${citation.parentId} · chunkIndex: ${citation.chunkIndex}（点击查看分块全文）`
+function docIcon(docId: string) {
+  const isDocx =
+    documentMime(docId) ===
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  return isDocx ? FileIcon : FilePdfIcon
 }
 
-function formatScore(score: number): string {
-  return score.toFixed(4)
-}
-
-/**
- * Opens the cited parent chunk in a dialog. The citation carries docId +
- * parentId + chunkIndex; GET /api/v1/documents/{docId}/chunks returns the parent
- * chunks of that document, from which the matching parent full text is shown.
- */
-async function openCitation(citation: ChatCitation): Promise<void> {
-  active.value = citation
-  chunk.value = null
-  error.value = null
+/** Opens the cited document's original file (whole PDF) in the preview dialog. */
+async function openCitation(docId: string): Promise<void> {
+  activeDocId.value = docId
   visible.value = true
   loading.value = true
   try {
-    let chunks: DocumentChunkResponse[]
-    if (cachedDocId === citation.docId) {
-      chunks = cachedChunks
-    } else {
-      chunks = await documentApi.chunks(citation.docId)
-      cachedDocId = citation.docId
-      cachedChunks = chunks
-    }
-    // Ignore a slow response when the user has already clicked another citation.
-    if (active.value !== citation) {
-      return
-    }
-    chunk.value = chunks.find((item) => item.parentId === citation.parentId) ?? null
-  } catch (err) {
-    if (active.value === citation) {
-      error.value = toErrorMessage(err)
-    }
+    await ensureDocumentInfo(docId, props.kbId)
   } finally {
-    if (active.value === citation) {
-      loading.value = false
-    }
+    loading.value = false
   }
+}
+
+function openInNewTab(): void {
+  if (!activeDocId.value) {
+    return
+  }
+  const link = document.createElement('a')
+  link.href = activeFileUrl.value
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+
+function downloadOriginal(): void {
+  if (!activeDocId.value) {
+    return
+  }
+  const link = document.createElement('a')
+  link.href = activeDownloadUrl.value
+  link.rel = 'noopener'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
 }
 </script>
 
 <template>
-  <div class="citation-list">
+  <div v-if="docGroups.length" class="citation-list">
+    <span class="citation-list__label">参考来源</span>
     <Tooltip
-      v-for="citation in props.citations"
-      :key="`${citation.parentId}#${citation.chunkIndex}-${citation.rank}`"
-      :content="citationTooltip(citation)"
+      v-for="group in docGroups"
+      :key="group.docId"
+      :content="citationTooltip(group.docId)"
+      placement="top"
     >
-      <Tag
-        size="small"
-        variant="light"
+      <button
+        type="button"
         class="citation-tag"
-        role="button"
-        tabindex="0"
-        :aria-label="`查看引用 ${citationLabel(citation)} 的分块全文`"
-        @click="openCitation(citation)"
-        @keydown.enter="openCitation(citation)"
+        :aria-label="`查看 ${documentName(group.docId)} 原文`"
+        @click="openCitation(group.docId)"
       >
-        {{ citationLabel(citation) }}
-      </Tag>
+        <component :is="docIcon(group.docId)" class="citation-tag__icon" />
+        <span class="citation-tag__name">{{ documentName(group.docId) }}</span>
+      </button>
     </Tooltip>
   </div>
 
   <Dialog
     v-model:visible="visible"
     header="引用来源"
-    width="640px"
+    width="920px"
     :footer="false"
     :close-btn="true"
     :close-on-overlay-click="true"
     :close-on-esc-keydown="true"
   >
-    <div v-if="active" class="citation-dialog">
-      <div class="citation-dialog__meta">
-        <Tag size="small" variant="light" theme="primary">[{{ active.rank }}]</Tag>
-        <template v-if="chunk">
-          <Tag size="small" variant="light">段落 #{{ chunk.parentIndex }}</Tag>
-          <span>字符 {{ chunk.charStart }}–{{ chunk.charEnd }}</span>
-          <span>子块 {{ chunk.childCount }}</span>
-        </template>
-        <span>chunkIndex {{ active.chunkIndex }}</span>
-        <span>score {{ formatScore(active.score) }}</span>
+    <div v-if="activeDocId" class="citation-dialog">
+      <div class="citation-dialog__head">
+        <div class="citation-dialog__title">
+          <span class="citation-dialog__doc">{{ documentName(activeDocId) }}</span>
+          <span v-if="activeGroup" class="citation-dialog__hits">
+            命中 {{ activeGroup.citations.length }} 个片段
+          </span>
+        </div>
+        <div class="citation-dialog__actions">
+          <Button size="small" variant="outline" @click="openInNewTab">新标签页打开</Button>
+          <Button size="small" variant="outline" @click="downloadOriginal">下载原文</Button>
+        </div>
       </div>
-      <p class="citation-dialog__ids">
-        parentId: {{ active.parentId }}<br />
-        docId: {{ active.docId }}
-      </p>
 
       <div v-if="loading" class="citation-dialog__state">
         <Skeleton theme="paragraph" :row-col="[{ width: '100%', height: '16px' }]" />
         <Skeleton theme="paragraph" :row-col="[{ width: '100%', height: '16px' }]" />
         <Skeleton theme="paragraph" :row-col="[{ width: '70%', height: '16px' }]" />
       </div>
-      <div v-else-if="error" class="citation-dialog__state">
-        <Empty title="加载分块失败" :description="error">
+      <div v-else-if="!activeMime" class="citation-dialog__state">
+        <Empty
+          title="无法预览原文"
+          description="文档可能已删除，或暂不支持在线预览；可尝试下载原文。"
+        >
           <template #action>
-            <Button theme="primary" variant="outline" @click="openCitation(active)">重试</Button>
+            <Button theme="primary" variant="outline" @click="downloadOriginal">下载原文</Button>
           </template>
         </Empty>
       </div>
-      <div v-else-if="!chunk" class="citation-dialog__state">
+      <iframe
+        v-else-if="activeIsPdf"
+        class="citation-pdf"
+        :src="activeFileUrl"
+        :title="`${documentName(activeDocId)} 原文`"
+      />
+      <div v-else class="citation-dialog__state">
         <Empty
-          title="未找到对应的父级分块"
-          description="该引用指向的分块可能已随文档删除或重新分块。"
-        />
+          title="暂不支持在线预览该文档"
+          description="DOCX 文档请下载后使用本地软件查看。"
+        >
+          <template #action>
+            <Button theme="primary" variant="outline" @click="downloadOriginal">下载原文</Button>
+          </template>
+        </Empty>
       </div>
-      <div v-else class="citation-dialog__content">{{ chunk.content }}</div>
     </div>
   </Dialog>
 </template>
@@ -143,18 +181,42 @@ async function openCitation(citation: ChatCitation): Promise<void> {
 <style scoped>
 .citation-list {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
 }
 
+.citation-list__label {
+  color: var(--td-text-color-placeholder);
+  font-size: 12px;
+}
+
 .citation-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 999px;
+  background-color: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+  line-height: 18px;
   cursor: pointer;
-  transition: filter 0.15s;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .citation-tag:hover {
-  filter: brightness(0.95);
+  border-color: var(--td-brand-color);
+  background-color: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+  box-shadow: 0 2px 8px rgb(0 82 217 / 8%);
 }
 
 .citation-tag:focus-visible {
@@ -162,47 +224,73 @@ async function openCitation(citation: ChatCitation): Promise<void> {
   outline-offset: 1px;
 }
 
+.citation-tag__icon {
+  flex: none;
+  color: var(--td-brand-color);
+  font-size: 14px;
+}
+
+.citation-tag__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .citation-dialog {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
-.citation-dialog__meta {
+.citation-dialog__head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.citation-dialog__title {
+  display: flex;
+  align-items: baseline;
   gap: 8px;
-  color: var(--td-text-color-secondary);
+  min-width: 0;
+}
+
+.citation-dialog__doc {
+  color: var(--td-text-color-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  word-break: break-word;
+}
+
+.citation-dialog__hits {
+  flex: none;
+  color: var(--td-text-color-placeholder);
   font-size: 12px;
 }
 
-.citation-dialog__ids {
-  margin: 0;
-  color: var(--td-text-color-placeholder);
-  font-size: 12px;
-  line-height: 18px;
-  word-break: break-all;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+.citation-dialog__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .citation-dialog__state {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 8px 0;
+  padding: 24px 0;
 }
 
-.citation-dialog__content {
-  max-height: 45vh;
-  overflow-y: auto;
-  padding: 12px 14px;
+.citation-pdf {
+  display: block;
+  width: 100%;
+  height: 72vh;
+  border: 1px solid var(--td-component-stroke);
   border-radius: 8px;
-  background-color: var(--td-bg-color-secondarycontainer);
-  color: var(--td-text-color-primary);
-  font-size: 14px;
-  line-height: 24px;
-  white-space: pre-wrap;
-  word-break: break-word;
+  background-color: var(--td-bg-color-container);
 }
 </style>

@@ -41,6 +41,8 @@ export const useChatStore = defineStore('chat', () => {
   const error = ref<string | null>(null)
   const lastTelemetry = ref<RetrievalTelemetry | null>(null)
   const lastAssistantMessageId = ref<string | null>(null)
+  /** Follow-up questions suggested by the backend's "done" event for the latest answer. */
+  const lastSuggestedQuestions = ref<string[]>([])
 
   /** Controller of the in-flight chat stream, aborted by stopStreaming(). */
   let activeController: AbortController | null = null
@@ -68,6 +70,7 @@ export const useChatStore = defineStore('chat', () => {
     error.value = null
     lastTelemetry.value = null
     lastAssistantMessageId.value = null
+    lastSuggestedQuestions.value = []
   }
 
   /**
@@ -89,6 +92,7 @@ export const useChatStore = defineStore('chat', () => {
       streamingCitations.value = []
       lastTelemetry.value = null
       lastAssistantMessageId.value = null
+      lastSuggestedQuestions.value = []
       const conversation = conversationStore.selected
       if (conversation?.kbId) {
         selectedKbId.value = conversation.kbId
@@ -136,6 +140,7 @@ export const useChatStore = defineStore('chat', () => {
     streamingCitations.value = []
     error.value = null
     lastTelemetry.value = null
+    lastSuggestedQuestions.value = []
 
     const controller = new AbortController()
     activeController = controller
@@ -161,6 +166,7 @@ export const useChatStore = defineStore('chat', () => {
               sessionId.value = payload.sessionId
             }
             lastTelemetry.value = payload.telemetry ?? null
+            lastSuggestedQuestions.value = payload.suggestedQuestions ?? []
             const assistantId = payload.messageId || localId('assistant')
             lastAssistantMessageId.value = assistantId
             messages.value.push({
@@ -230,6 +236,7 @@ export const useChatStore = defineStore('chat', () => {
     error,
     lastTelemetry,
     lastAssistantMessageId,
+    lastSuggestedQuestions,
     startNewChat,
     openSession,
     sendMessage,

@@ -19,6 +19,7 @@ export interface ChatDonePayload {
   sessionId: string
   messageId: string
   telemetry: RetrievalTelemetry | null
+  suggestedQuestions: string[]
 }
 
 export interface ChatStreamHandlers {
@@ -144,6 +145,11 @@ export async function chatStream(
           sessionId: p.sessionId,
           messageId: p.messageId,
           telemetry: p.telemetry ?? null,
+          suggestedQuestions: Array.isArray(p.suggestedQuestions)
+            ? p.suggestedQuestions.filter(
+                (item): item is string => typeof item === 'string' && item.trim().length > 0,
+              )
+            : [],
         })
         break
       }

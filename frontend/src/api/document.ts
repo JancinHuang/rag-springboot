@@ -57,3 +57,9 @@ export async function chunks(docId: string): Promise<DocumentChunkResponse[]> {
   )
   return response.data
 }
+
+/** Direct URL of the stored original file (inline preview by default, attachment when download=true). */
+export function fileUrl(docId: string, download = false): string {
+  const baseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
+  return `${baseUrl}/api/v1/documents/${encodeURIComponent(docId)}/file${download ? '?download=true' : ''}`
+}
