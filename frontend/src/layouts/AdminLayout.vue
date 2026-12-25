@@ -48,6 +48,10 @@ function handleMenuChange(value: unknown): void {
     void router.push(path)
   }
 }
+
+function goChat(): void {
+  void router.push('/chat')
+}
 </script>
 
 <template>
@@ -79,18 +83,24 @@ function handleMenuChange(value: unknown): void {
           <BreadcrumbItem v-if="pageTitle">{{ pageTitle }}</BreadcrumbItem>
         </Breadcrumb>
 
-        <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
-          <Button
-            shape="circle"
-            variant="text"
-            :aria-label="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
-            @click="themeStore.toggle()"
-          >
-            <template #icon>
-              <component :is="themeStore.isDark ? SunnyIcon : MoonIcon" />
-            </template>
+        <div class="admin-layout__actions">
+          <Button variant="text" @click="goChat">
+            <template #icon><ChatIcon /></template>
+            进入对话端
           </Button>
-        </Tooltip>
+          <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
+            <Button
+              shape="circle"
+              variant="text"
+              :aria-label="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
+              @click="themeStore.toggle()"
+            >
+              <template #icon>
+                <component :is="themeStore.isDark ? SunnyIcon : MoonIcon" />
+              </template>
+            </Button>
+          </Tooltip>
+        </div>
       </header>
 
       <main class="admin-layout__content">
@@ -158,6 +168,12 @@ function handleMenuChange(value: unknown): void {
   padding: 0 24px;
   border-bottom: 1px solid var(--td-component-border);
   background-color: var(--td-bg-color-container);
+}
+
+.admin-layout__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .admin-layout__content {
