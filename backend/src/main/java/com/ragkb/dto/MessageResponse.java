@@ -14,6 +14,8 @@ public class MessageResponse {
     private String role;
     private String content;
     private String mode;
+    /** "UP", "DOWN" or null (answer feedback stored on chat_message.feedback). */
+    private String feedback;
     private LocalDateTime createdAt;
     private List<ChatCitation> citations = new ArrayList<>();
 
@@ -55,6 +57,14 @@ public class MessageResponse {
 
     public void setMode(String mode) {
         this.mode = mode;
+    }
+
+    public String getFeedback() {
+        return feedback;
+    }
+
+    public void setFeedback(String feedback) {
+        this.feedback = feedback;
     }
 
     public LocalDateTime getCreatedAt() {

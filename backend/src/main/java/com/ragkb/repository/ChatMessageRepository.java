@@ -99,7 +99,7 @@ public class ChatMessageRepository {
 
     public List<MessageResponse> findMessagesBySessionId(String sessionId) {
         return mysqlJdbcTemplate.query(
-                "SELECT id, session_id, role, content, mode, created_at FROM chat_message "
+                "SELECT id, session_id, role, content, mode, feedback, created_at FROM chat_message "
                         + "WHERE session_id = ? ORDER BY created_at ASC, id ASC",
                 (rs, rowNum) -> {
                     MessageResponse row = new MessageResponse();
@@ -108,6 +108,7 @@ public class ChatMessageRepository {
                     row.setRole(rs.getString("role"));
                     row.setContent(rs.getString("content"));
                     row.setMode(rs.getString("mode"));
+                    row.setFeedback(rs.getString("feedback"));
                     Timestamp created = rs.getTimestamp("created_at");
                     row.setCreatedAt(created == null ? null : created.toLocalDateTime());
                     return row;

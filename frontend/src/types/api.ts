@@ -83,6 +83,8 @@ export interface MessageResponse {
   role: string
   content: string
   mode: string | null
+  /** "UP", "DOWN" or null/undefined when no feedback was submitted. */
+  feedback?: 'UP' | 'DOWN' | null
   createdAt: string
   citations: ChatCitation[]
 }

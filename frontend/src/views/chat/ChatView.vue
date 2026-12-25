@@ -51,9 +51,22 @@ const input = ref('')
 const messagesRef = ref<HTMLElement | null>(null)
 const composerRef = ref<HTMLElement | null>(null)
 
-// Locally tracked feedback selection per message id (the message API has no GET feedback).
+// Locally tracked feedback selection per message id; persisted values from the
+// messages API are merged in below so history reloads keep the highlighted thumb.
 const feedbackByMessage = reactive<Record<string, FeedbackRating>>({})
 const feedbackSubmitting = ref<string | null>(null)
+
+watch(
+  () => chatStore.messages,
+  (messages) => {
+    for (const message of messages) {
+      if (message.feedback && !feedbackByMessage[message.id]) {
+        feedbackByMessage[message.id] = message.feedback
+      }
+    }
+  },
+  { deep: true, immediate: true },
+)
 
 // Auto-scroll only while the reader is already at the bottom; scrolling up pauses it.
 const BOTTOM_THRESHOLD = 40
