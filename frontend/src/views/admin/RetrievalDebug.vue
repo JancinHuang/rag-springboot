@@ -65,7 +65,19 @@ const columns: PrimaryTableCol[] = [
   { colKey: 'docId', title: 'docId', width: 120, cell: 'docIdCell' },
   { colKey: 'score', title: 'score', width: 100, align: 'right', cell: 'scoreCell' },
   { colKey: 'source', title: 'source', width: 100, cell: 'sourceCell' },
+  { colKey: 'content', title: 'content', minWidth: 360, cell: 'contentCell' },
 ]
+
+const CONTENT_PREVIEW_LENGTH = 80
+
+/** First 80 characters of the parent content (code-point safe) with an ellipsis. */
+function previewContent(content: string): string {
+  const chars = Array.from(content ?? '')
+  if (chars.length <= CONTENT_PREVIEW_LENGTH) {
+    return chars.join('')
+  }
+  return `${chars.slice(0, CONTENT_PREVIEW_LENGTH).join('')}…`
+}
 
 type TagTheme = 'default' | 'primary' | 'warning' | 'success'
 
@@ -215,6 +227,21 @@ onMounted(async () => {
           <template #sourceCell="{ row }">
             <Tag size="small" variant="light" :theme="sourceTheme(row.source)">{{ row.source }}</Tag>
           </template>
+          <template #contentCell="{ row }">
+            <Tooltip
+              :content="row.content"
+              placement="top"
+              :overlay-inner-style="{
+                maxWidth: '520px',
+                maxHeight: '320px',
+                overflowY: 'auto',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+              }"
+            >
+              <span class="rd-content">{{ previewContent(row.content) }}</span>
+            </Tooltip>
+          </template>
           <template #empty>
             <Empty title="没有命中结果" description="换一个关键词或检索模式再试。" />
           </template>
@@ -342,6 +369,18 @@ onMounted(async () => {
 
 .rd-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.rd-content {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  line-height: 22px;
+  cursor: default;
 }
 
 .rd-loading {

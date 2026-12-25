@@ -1,11 +1,19 @@
 <script setup lang="ts">
-import { ArrowLeftIcon, DeleteIcon, UploadIcon, ViewListIcon } from 'tdesign-icons-vue-next'
+import {
+  ArrowLeftIcon,
+  DeleteIcon,
+  SearchIcon,
+  UploadIcon,
+  ViewListIcon,
+} from 'tdesign-icons-vue-next'
 import {
   Button,
   Empty,
+  Input,
   MessagePlugin,
   Pagination,
   Popconfirm,
+  Select,
   Table,
   Tooltip,
   Upload,
@@ -44,6 +52,30 @@ const processingCount = computed(
   () => documentStore.items.filter((doc) => !isTerminalStatus(doc.status)).length,
 )
 const statsScoped = computed(() => documentStore.total > documentStore.items.length)
+
+// Client-side filters over the loaded page: filename keyword + status bucket.
+type StatusFilter = 'ALL' | 'READY' | 'FAILED' | 'PROCESSING'
+const STATUS_FILTER_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
+  { label: '全部', value: 'ALL' },
+  { label: 'READY', value: 'READY' },
+  { label: 'FAILED', value: 'FAILED' },
+  { label: '处理中', value: 'PROCESSING' },
+]
+const keyword = ref('')
+const statusFilter = ref<StatusFilter>('ALL')
+
+const filteredDocuments = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  return documentStore.items.filter((doc) => {
+    const matchesKeyword = !kw || doc.filename.toLowerCase().includes(kw)
+    const matchesStatus =
+      statusFilter.value === 'ALL' ||
+      (statusFilter.value === 'PROCESSING'
+        ? !isTerminalStatus(doc.status)
+        : doc.status === statusFilter.value)
+    return matchesKeyword && matchesStatus
+  })
+})
 
 // TDesign's Table types use the default TableRowData generic; the cell slots are
 // typed loosely by the component, so no generic argument is needed here.
@@ -192,6 +224,23 @@ onUnmounted(() => {
         <span><strong>{{ processingCount }}</strong> 处理中</span>
         <span v-if="statsScoped" class="doc-header__scope">就绪 / 处理中为本页统计</span>
       </div>
+      <div class="doc-header__filters">
+        <Input
+          v-model="keyword"
+          class="doc-header__search"
+          placeholder="搜索文件名"
+          aria-label="搜索文件名"
+          clearable
+        >
+          <template #prefix-icon><SearchIcon /></template>
+        </Input>
+        <Select
+          v-model="statusFilter"
+          :options="STATUS_FILTER_OPTIONS"
+          class="doc-header__status"
+          aria-label="按状态筛选"
+        />
+      </div>
     </header>
 
     <Upload
@@ -222,7 +271,7 @@ onUnmounted(() => {
 
     <Table
       row-key="id"
-      :data="documentStore.items"
+      :data="filteredDocuments"
       :columns="columns"
       :loading="documentStore.loading"
       hover
@@ -271,7 +320,16 @@ onUnmounted(() => {
         </div>
       </template>
       <template #empty>
-        <Empty title="还没有文档" description="拖拽 PDF 或 DOCX 到上方上传区，或点击上传。" />
+        <Empty
+          v-if="documentStore.items.length === 0"
+          title="还没有文档"
+          description="拖拽 PDF 或 DOCX 到上方上传区，或点击上传。"
+        />
+        <Empty
+          v-else
+          title="未找到匹配的文档"
+          description="调整搜索关键词或状态筛选后再试。"
+        />
       </template>
     </Table>
 
@@ -348,6 +406,23 @@ onUnmounted(() => {
 .doc-header__scope {
   color: var(--td-text-color-placeholder);
   font-size: 12px;
+}
+
+.doc-header__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.doc-header__search {
+  flex: 0 1 280px;
+  min-width: 180px;
+}
+
+.doc-header__status {
+  flex: 0 0 160px;
 }
 
 /* Drag upload: TDesign Upload in custom+draggable mode renders .t-upload__dragger;

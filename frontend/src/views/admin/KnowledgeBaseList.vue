@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AddIcon, DeleteIcon, Edit1Icon } from 'tdesign-icons-vue-next'
+import { AddIcon, DeleteIcon, Edit1Icon, SearchIcon } from 'tdesign-icons-vue-next'
 import {
   Button,
   Dialog,
@@ -29,6 +29,16 @@ const kbStore = useKbStore()
 
 /** Skeleton cards shown while the first list request is in flight. */
 const showSkeleton = computed(() => kbStore.loading && kbStore.items.length === 0)
+
+// Client-side name filter (case-insensitive).
+const keyword = ref('')
+const filteredKbs = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) {
+    return kbStore.items
+  }
+  return kbStore.items.filter((kb) => kb.name.toLowerCase().includes(kw))
+})
 
 // --- create / edit dialog -------------------------------------------------
 
@@ -140,6 +150,18 @@ onMounted(async () => {
       </Button>
     </header>
 
+    <div class="kb-toolbar">
+      <Input
+        v-model="keyword"
+        class="kb-toolbar__search"
+        placeholder="搜索知识库名称"
+        aria-label="搜索知识库名称"
+        clearable
+      >
+        <template #prefix-icon><SearchIcon /></template>
+      </Input>
+    </div>
+
     <div v-if="showSkeleton" class="kb-grid">
       <Skeleton v-for="n in 3" :key="n" theme="text" :row-col="[{ width: '60%', height: '20px' }]" />
     </div>
@@ -148,9 +170,13 @@ onMounted(async () => {
       <Empty title="还没有知识库" description="点击右上角「新建知识库」开始创建。" />
     </div>
 
+    <div v-else-if="filteredKbs.length === 0" class="kb-empty">
+      <Empty title="未找到匹配的知识库" description="换个关键词试试。" />
+    </div>
+
     <div v-else class="kb-grid">
       <KnowledgeBaseCard
-        v-for="kb in kbStore.items"
+        v-for="kb in filteredKbs"
         :key="kb.id"
         :kb="kb"
         @select="openDocuments(kb)"
@@ -231,5 +257,13 @@ onMounted(async () => {
 
 .kb-empty {
   padding: 64px 0;
+}
+
+.kb-toolbar {
+  margin-bottom: 16px;
+}
+
+.kb-toolbar__search {
+  max-width: 320px;
 }
 </style>
