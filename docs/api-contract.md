@@ -49,7 +49,7 @@ Knowledge base object: `{ "id", "name", "description", "documentCount", "created
 | GET | `/api/v1/documents/{docId}` | Document metadata + parse/chunk status |
 | DELETE | `/api/v1/documents/{docId}` | Delete document, its chunks, and index entries. Fixed cross-DB order: (1) delete PostgreSQL `rag_kb` (`child_chunk` → `parent_chunk`) for the document, (2) remove the document's entries from the local BM25 index, (3) delete MySQL `rag_meta` document metadata last |
 | GET | `/api/v1/documents/{docId}/chunks` | List parent chunks with child chunk counts |
-| GET | `/api/v1/documents/{docId}/file` | Stream the stored original file (`application/pdf` or DOCX); inline by default for browser preview, `?download=true` forces attachment; unknown document or missing file -> 404; binary response (not the JSON envelope) |
+| GET | `/api/v1/documents/{docId}/file` | Stream the stored original file (`application/pdf` or DOCX); inline by default for browser preview, `?download=true` forces attachment; supports single-range `Range: bytes=...` requests (`206 Partial Content`, `Accept-Ranges: bytes`, `Content-Range`; invalid/unsatisfiable range -> `416`); unknown document or missing file -> 404; binary response (not the JSON envelope) |
 
 Document object: `{ "id", "kbId", "filename", "mimeType", "sizeBytes", "status", "errorMessage", "chunkCount", "createdAt" }`.
 `status` enum: `PENDING`, `PARSING`, `CHUNKING`, `EMBEDDING`, `READY`, `FAILED`.
