@@ -2,11 +2,13 @@
 import {
   BookOpenIcon,
   ChatIcon,
+  MenuFoldIcon,
+  MenuUnfoldIcon,
   MoonIcon,
   SearchIcon,
   SunnyIcon,
 } from 'tdesign-icons-vue-next'
-import { computed, type Component } from 'vue'
+import { computed, ref, type Component } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { Breadcrumb, BreadcrumbItem, Button, Menu, MenuItem, Tooltip } from 'tdesign-vue-next'
 
@@ -52,36 +54,91 @@ function handleMenuChange(value: unknown): void {
 function goChat(): void {
   void router.push('/chat')
 }
+
+// Independent from the chat sidebar's key: the admin and chat layouts keep
+// their own collapse preferences.
+const SIDEBAR_STORAGE_KEY = 'rag-admin-sidebar-collapsed'
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1'
+  } catch {
+    // Storage can be unavailable (e.g. privacy mode); fall back to expanded.
+    return false
+  }
+}
+
+const sidebarCollapsed = ref(readSidebarCollapsed())
+
+function toggleSidebar(): void {
+  const next = !sidebarCollapsed.value
+  sidebarCollapsed.value = next
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0')
+  } catch {
+    // Persisting is best-effort; the toggle still works for this visit.
+  }
+}
 </script>
 
 <template>
   <div class="admin-layout">
-    <aside class="admin-layout__aside">
-      <div class="admin-layout__logo">
-        <img src="/favicon.svg" alt="" class="admin-layout__logo-mark" />
-        <span class="admin-layout__logo-text">智能知识库</span>
+    <aside
+      class="admin-layout__aside"
+      :class="{ 'admin-layout__aside--collapsed': sidebarCollapsed }"
+      :aria-hidden="sidebarCollapsed"
+    >
+      <div class="admin-layout__aside-inner">
+        <div class="admin-layout__logo">
+          <img src="/favicon.svg" alt="" class="admin-layout__logo-mark" />
+          <span class="admin-layout__logo-text">智能知识库</span>
+          <Tooltip content="收起侧边栏">
+            <Button
+              variant="text"
+              shape="square"
+              class="admin-layout__collapse"
+              aria-label="收起侧边栏"
+              @click="toggleSidebar"
+            >
+              <template #icon><MenuFoldIcon /></template>
+            </Button>
+          </Tooltip>
+        </div>
+        <Menu
+          :value="activeMenu"
+          :on-change="handleMenuChange"
+          theme="light"
+          class="admin-layout__menu"
+        >
+          <MenuItem v-for="item in NAV_ITEMS" :key="item.path" :value="item.path">
+            <template #icon>
+              <component :is="item.icon" />
+            </template>
+            {{ item.label }}
+          </MenuItem>
+        </Menu>
       </div>
-      <Menu
-        :value="activeMenu"
-        :on-change="handleMenuChange"
-        theme="light"
-        class="admin-layout__menu"
-      >
-        <MenuItem v-for="item in NAV_ITEMS" :key="item.path" :value="item.path">
-          <template #icon>
-            <component :is="item.icon" />
-          </template>
-          {{ item.label }}
-        </MenuItem>
-      </Menu>
     </aside>
 
     <div class="admin-layout__main">
       <header class="admin-layout__header">
-        <Breadcrumb class="admin-layout__breadcrumb">
-          <BreadcrumbItem>管理后台</BreadcrumbItem>
-          <BreadcrumbItem v-if="pageTitle">{{ pageTitle }}</BreadcrumbItem>
-        </Breadcrumb>
+        <div class="admin-layout__header-left">
+          <Tooltip v-if="sidebarCollapsed" content="展开侧边栏">
+            <Button
+              shape="circle"
+              variant="text"
+              class="admin-layout__expand"
+              aria-label="展开侧边栏"
+              @click="toggleSidebar"
+            >
+              <template #icon><MenuUnfoldIcon /></template>
+            </Button>
+          </Tooltip>
+          <Breadcrumb class="admin-layout__breadcrumb">
+            <BreadcrumbItem>管理后台</BreadcrumbItem>
+            <BreadcrumbItem v-if="pageTitle">{{ pageTitle }}</BreadcrumbItem>
+          </Breadcrumb>
+        </div>
 
         <div class="admin-layout__actions">
           <Button variant="text" @click="goChat">
@@ -122,8 +179,42 @@ function goChat(): void {
   flex-direction: column;
   flex: 0 0 232px;
   width: 232px;
+  overflow: hidden;
   border-right: 1px solid var(--td-component-border);
   background-color: var(--td-bg-color-container);
+  transition:
+    flex-basis 0.2s ease,
+    width 0.2s ease,
+    border-right-width 0.2s ease;
+}
+
+.admin-layout__aside--collapsed {
+  flex-basis: 0;
+  width: 0;
+  border-right-width: 0;
+}
+
+.admin-layout__aside-inner {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 232px;
+  height: 100%;
+  transition:
+    opacity 0.15s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0s;
+}
+
+.admin-layout__aside--collapsed .admin-layout__aside-inner {
+  opacity: 0;
+  transform: translateX(-16px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.15s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0.2s;
 }
 
 .admin-layout__logo {
@@ -131,11 +222,12 @@ function goChat(): void {
   align-items: center;
   gap: 10px;
   height: 56px;
-  padding: 0 20px;
+  padding: 0 8px 0 20px;
   border-bottom: 1px solid var(--td-component-border);
 }
 
 .admin-layout__logo-mark {
+  flex: none;
   width: 24px;
   height: 24px;
 }
@@ -145,6 +237,11 @@ function goChat(): void {
   font-weight: 600;
   color: var(--td-text-color-primary);
   white-space: nowrap;
+}
+
+.admin-layout__collapse {
+  flex: none;
+  margin-left: auto;
 }
 
 .admin-layout__menu {
@@ -164,10 +261,32 @@ function goChat(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
   height: 56px;
   padding: 0 24px;
   border-bottom: 1px solid var(--td-component-border);
   background-color: var(--td-bg-color-container);
+}
+
+.admin-layout__header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admin-layout__expand {
+  flex: none;
+  animation: admin-expand-in 0.15s ease;
+}
+
+@keyframes admin-expand-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .admin-layout__actions {
