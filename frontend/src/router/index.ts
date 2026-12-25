@@ -5,7 +5,7 @@ import AdminLayout from '@/layouts/AdminLayout.vue'
 const routes: RouteRecordRaw[] = [
   {
     path: '/',
-    redirect: '/admin/knowledge-bases',
+    redirect: '/admin/dashboard',
   },
   {
     path: '/chat',
@@ -30,7 +30,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/admin',
     component: AdminLayout,
-    redirect: '/admin/knowledge-bases',
+    redirect: '/admin/dashboard',
     meta: { requiresAuth: true },
     children: [
       {
