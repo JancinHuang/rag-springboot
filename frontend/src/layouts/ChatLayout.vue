@@ -11,6 +11,8 @@ import {
 } from 'tdesign-icons-vue-next'
 import {
   Button,
+  Breadcrumb,
+  BreadcrumbItem,
   Dialog,
   Dropdown,
   Empty,
@@ -48,6 +50,16 @@ const showSkeleton = computed(
 // history), so switching mid-conversation is blocked until 「新对话」.
 const KB_LOCK_TIP = '会话进行中，请先点「新对话」再切换知识库'
 const kbLocked = computed(() => chatStore.sessionId !== null || chatStore.messages.length > 0)
+
+// Header breadcrumb mirrors the admin layout: 对话端 > 新对话 / current conversation title.
+const chatBreadcrumbTitle = computed(() => {
+  if (!chatStore.sessionId) {
+    return '新对话'
+  }
+  const conversation = conversationStore.items.find((item) => item.id === chatStore.sessionId)
+  const title = conversation?.title || '历史对话'
+  return title.length > 22 ? `${title.slice(0, 22)}…` : title
+})
 
 // Sidebar history filter (client-side, by conversation title).
 const historyKeyword = ref('')
@@ -285,86 +297,34 @@ onMounted(async () => {
 
 <template>
   <div class="chat-layout">
-    <header class="chat-header">
-      <div class="chat-header__left">
-        <Tooltip v-if="sidebarCollapsed" content="展开会话列表">
-          <Button
-            shape="circle"
-            variant="text"
-            class="chat-header__expand"
-            aria-label="展开会话列表"
-            @click="toggleSidebar"
-          >
-            <template #icon><MenuUnfoldIcon /></template>
-          </Button>
-        </Tooltip>
-        <div class="chat-header__brand">
-          <img src="/favicon.svg" alt="" class="chat-header__logo" />
-          <span class="chat-header__name">智能知识库</span>
-        </div>
-      </div>
-
-      <div class="chat-header__actions">
-        <div class="chat-header__kb">
-          <span class="chat-header__kb-label">知识库</span>
-          <Tooltip
-            :content="kbLocked ? KB_LOCK_TIP : ''"
-            :disabled="!kbLocked"
-            placement="bottom"
-          >
-            <span class="chat-header__kb-select-wrap">
-              <Select
-                v-model="chatStore.selectedKbId"
-                :options="kbOptions"
-                :disabled="kbLocked"
-                placeholder="请选择知识库"
-                class="chat-header__kb-select"
-              />
-            </span>
+    <aside
+      class="chat-sidebar"
+      :class="{ 'chat-sidebar--collapsed': sidebarCollapsed }"
+      :aria-hidden="sidebarCollapsed"
+    >
+      <div class="chat-sidebar__inner">
+        <div class="chat-sidebar__logo">
+          <img src="/favicon.svg" alt="" class="chat-sidebar__logo-mark" />
+          <span class="chat-sidebar__logo-text">智能知识库</span>
+          <Tooltip content="收起侧边栏">
+            <Button
+              variant="text"
+              shape="square"
+              class="chat-sidebar__collapse"
+              aria-label="收起侧边栏"
+              @click="toggleSidebar"
+            >
+              <template #icon><MenuFoldIcon /></template>
+            </Button>
           </Tooltip>
         </div>
-        <Button variant="text" @click="goAdmin">
-          <template #icon><ArrowLeftIcon /></template>
-          返回管理端
-        </Button>
-        <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
-          <Button
-            shape="circle"
-            variant="text"
-            :aria-label="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
-            @click="themeStore.toggle()"
-          >
-            <template #icon>
-              <component :is="themeStore.isDark ? SunnyIcon : MoonIcon" />
-            </template>
-          </Button>
-        </Tooltip>
-      </div>
-    </header>
 
-    <div class="chat-body">
-      <aside
-        class="chat-sidebar"
-        :class="{ 'chat-sidebar--collapsed': sidebarCollapsed }"
-        :aria-hidden="sidebarCollapsed"
-      >
-        <div class="chat-sidebar__inner">
+        <div class="chat-sidebar__body">
           <div class="chat-sidebar__head">
-            <Button theme="primary" class="chat-sidebar__new" @click="startNewChat">
+            <Button theme="primary" block class="chat-sidebar__new" @click="startNewChat">
               <template #icon><ChatIcon /></template>
               新对话
             </Button>
-            <Tooltip content="收起会话列表">
-              <Button
-                variant="text"
-                shape="square"
-                class="chat-sidebar__collapse"
-                aria-label="收起会话列表"
-                @click="toggleSidebar"
-              >
-                <template #icon><MenuFoldIcon /></template>
-              </Button>
-            </Tooltip>
           </div>
 
           <div class="chat-sidebar__search">
@@ -457,7 +417,66 @@ onMounted(async () => {
             </ul>
           </div>
         </div>
-      </aside>
+      </div>
+    </aside>
+
+    <div class="chat-layout__main">
+      <header class="chat-header">
+        <div class="chat-header__left">
+          <Tooltip v-if="sidebarCollapsed" content="展开侧边栏">
+            <Button
+              shape="circle"
+              variant="text"
+              class="chat-header__expand"
+              aria-label="展开侧边栏"
+              @click="toggleSidebar"
+            >
+              <template #icon><MenuUnfoldIcon /></template>
+            </Button>
+          </Tooltip>
+          <Breadcrumb class="chat-header__breadcrumb">
+            <BreadcrumbItem to="/chat">对话端</BreadcrumbItem>
+            <BreadcrumbItem>{{ chatBreadcrumbTitle }}</BreadcrumbItem>
+          </Breadcrumb>
+        </div>
+
+        <div class="chat-header__actions">
+          <div class="chat-header__kb">
+            <span class="chat-header__kb-label">知识库</span>
+            <Tooltip
+              :content="kbLocked ? KB_LOCK_TIP : ''"
+              :disabled="!kbLocked"
+              placement="bottom"
+            >
+              <span class="chat-header__kb-select-wrap">
+                <Select
+                  v-model="chatStore.selectedKbId"
+                  :options="kbOptions"
+                  :disabled="kbLocked"
+                  placeholder="请选择知识库"
+                  class="chat-header__kb-select"
+                />
+              </span>
+            </Tooltip>
+          </div>
+          <Button variant="text" @click="goAdmin">
+            <template #icon><ArrowLeftIcon /></template>
+            返回管理端
+          </Button>
+          <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
+            <Button
+              shape="circle"
+              variant="text"
+              :aria-label="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'"
+              @click="themeStore.toggle()"
+            >
+              <template #icon>
+                <component :is="themeStore.isDark ? SunnyIcon : MoonIcon" />
+              </template>
+            </Button>
+          </Tooltip>
+        </div>
+      </header>
 
       <main class="chat-main">
         <RouterView />
@@ -486,9 +505,118 @@ onMounted(async () => {
 <style scoped>
 .chat-layout {
   display: flex;
-  flex-direction: column;
   height: 100%;
   background-color: var(--td-bg-color-page);
+}
+
+.chat-sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 248px;
+  width: 248px;
+  overflow: hidden;
+  border-right: 1px solid var(--td-component-border);
+  background-color: var(--td-bg-color-container);
+  transition:
+    flex-basis 0.2s ease,
+    width 0.2s ease,
+    border-right-width 0.2s ease;
+}
+
+.chat-sidebar--collapsed {
+  flex-basis: 0;
+  width: 0;
+  border-right-width: 0;
+}
+
+.chat-sidebar__inner {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 248px;
+  height: 100%;
+  transition:
+    opacity 0.15s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0s;
+}
+
+.chat-sidebar--collapsed .chat-sidebar__inner {
+  opacity: 0;
+  transform: translateX(-16px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.15s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0.2s;
+}
+
+.chat-sidebar__logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid var(--td-component-border);
+}
+
+.chat-sidebar__logo-mark {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.chat-sidebar__logo-text {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+  white-space: nowrap;
+}
+
+.chat-sidebar__collapse {
+  flex: none;
+  margin-left: auto;
+}
+
+.chat-sidebar__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+}
+
+.chat-sidebar__head {
+  flex: none;
+}
+
+.chat-sidebar__new {
+  width: 100%;
+}
+
+.chat-sidebar__search {
+  flex: none;
+  margin-top: 10px;
+}
+
+.chat-sidebar__label {
+  margin: 12px 4px 6px;
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+}
+
+.chat-sidebar__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.chat-layout__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .chat-header {
@@ -498,23 +626,22 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 16px;
   height: 56px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--td-component-stroke);
+  padding: 0 20px;
+  border-bottom: 1px solid var(--td-component-border);
   background-color: var(--td-bg-color-container);
 }
 
 .chat-header__left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
-.chat-header__brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.chat-header__breadcrumb {
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .chat-header__expand {
@@ -531,19 +658,8 @@ onMounted(async () => {
   }
 }
 
-.chat-header__logo {
-  width: 24px;
-  height: 24px;
-}
-
-.chat-header__name {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--td-text-color-primary);
-  white-space: nowrap;
-}
-
 .chat-header__actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -568,87 +684,6 @@ onMounted(async () => {
 
 .chat-header__kb-select {
   width: 200px;
-}
-
-.chat-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-
-.chat-sidebar {
-  flex: 0 0 280px;
-  width: 280px;
-  overflow: hidden;
-  border-right: 1px solid var(--td-component-stroke);
-  background-color: var(--td-bg-color-container);
-  transition:
-    flex-basis 0.2s ease,
-    width 0.2s ease,
-    border-right-width 0.2s ease;
-}
-
-.chat-sidebar--collapsed {
-  flex-basis: 0;
-  width: 0;
-  border-right-width: 0;
-}
-
-.chat-sidebar__inner {
-  display: flex;
-  flex-direction: column;
-  width: 280px;
-  height: 100%;
-  padding: 12px;
-  box-sizing: border-box;
-  transition:
-    opacity 0.15s ease,
-    transform 0.2s ease,
-    visibility 0s linear 0s;
-}
-
-.chat-sidebar--collapsed .chat-sidebar__inner {
-  opacity: 0;
-  transform: translateX(-16px);
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    opacity 0.15s ease,
-    transform 0.2s ease,
-    visibility 0s linear 0.2s;
-}
-
-.chat-sidebar__head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.chat-sidebar__new {
-  flex: 1;
-  min-width: 0;
-}
-
-.chat-sidebar__collapse {
-  flex: none;
-}
-
-.chat-sidebar__search {
-  flex: none;
-  margin-top: 10px;
-}
-
-.chat-sidebar__label {
-  margin: 12px 4px 6px;
-  color: var(--td-text-color-secondary);
-  font-size: 12px;
-}
-
-.chat-sidebar__list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .chat-sidebar__skeleton {
