@@ -13,10 +13,11 @@ import {
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import CitationList from '@/components/CitationList.vue'
 import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage } from '@/stores/kb'
-import type { ChatCitation, MessageResponse, RetrievalMode } from '@/types/api'
+import type { MessageResponse, RetrievalMode } from '@/types/api'
 import { formatDateTime, formatTime } from '@/utils/datetime'
 
 const route = useRoute()
@@ -49,14 +50,6 @@ function assistantText(content: string): string {
 
 function messageText(message: MessageResponse): string {
   return message.role === 'user' ? message.content : assistantText(message.content)
-}
-
-function citationLabel(citation: ChatCitation): string {
-  return `[${citation.rank}] ${citation.parentId.slice(0, 8)} · chunk#${citation.chunkIndex}`
-}
-
-function citationTooltip(citation: ChatCitation): string {
-  return `parentId: ${citation.parentId} · chunkIndex: ${citation.chunkIndex}`
 }
 
 async function handleSend(): Promise<void> {
@@ -142,18 +135,10 @@ watch(
                 {{ message.mode }}
               </Tag>
             </div>
-            <div
+            <CitationList
               v-if="message.role !== 'user' && message.citations && message.citations.length"
-              class="chat-msg__citations"
-            >
-              <Tooltip
-                v-for="citation in message.citations"
-                :key="`${citation.parentId}#${citation.chunkIndex}-${citation.rank}`"
-                :content="citationTooltip(citation)"
-              >
-                <Tag size="small" variant="light">{{ citationLabel(citation) }}</Tag>
-              </Tooltip>
-            </div>
+              :citations="message.citations"
+            />
             <p
               v-if="
                 message.role !== 'user' &&
@@ -181,18 +166,10 @@ watch(
                 <span class="chat-msg__cursor" aria-hidden="true" />
               </p>
             </div>
-            <div
+            <CitationList
               v-if="chatStore.streamingCitations.length"
-              class="chat-msg__citations"
-            >
-              <Tooltip
-                v-for="citation in chatStore.streamingCitations"
-                :key="`${citation.parentId}#${citation.chunkIndex}-${citation.rank}`"
-                :content="citationTooltip(citation)"
-              >
-                <Tag size="small" variant="light">{{ citationLabel(citation) }}</Tag>
-              </Tooltip>
-            </div>
+              :citations="chatStore.streamingCitations"
+            />
           </div>
         </div>
       </div>
@@ -367,13 +344,6 @@ watch(
   gap: 8px;
   font-size: 12px;
   color: var(--td-text-color-placeholder);
-}
-
-.chat-msg__citations {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
 }
 
 .chat-msg__telemetry {

@@ -12,9 +12,10 @@ import {
 } from 'tdesign-vue-next'
 import { computed, onMounted } from 'vue'
 
+import CitationList from '@/components/CitationList.vue'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage, useKbStore } from '@/stores/kb'
-import type { ChatCitation, MessageResponse } from '@/types/api'
+import type { MessageResponse } from '@/types/api'
 import { formatDateTime, formatTime, fromNow } from '@/utils/datetime'
 
 const conversationStore = useConversationStore()
@@ -52,14 +53,6 @@ async function confirmRemove(sessionId: string): Promise<void> {
   } catch (error) {
     reportError(error)
   }
-}
-
-function citationLabel(citation: ChatCitation): string {
-  return `[${citation.rank}] ${citation.parentId.slice(0, 8)} · chunk#${citation.chunkIndex}`
-}
-
-function citationTooltip(citation: ChatCitation): string {
-  return `parentId: ${citation.parentId} · chunkIndex: ${citation.chunkIndex}`
 }
 
 /**
@@ -222,18 +215,10 @@ onMounted(async () => {
                     {{ message.mode }}
                   </Tag>
                 </div>
-                <div
+                <CitationList
                   v-if="message.role !== 'user' && message.citations && message.citations.length"
-                  class="conv-msg__citations"
-                >
-                  <Tooltip
-                    v-for="citation in message.citations"
-                    :key="`${citation.parentId}#${citation.chunkIndex}-${citation.rank}`"
-                    :content="citationTooltip(citation)"
-                  >
-                    <Tag size="small" variant="light">{{ citationLabel(citation) }}</Tag>
-                  </Tooltip>
-                </div>
+                  :citations="message.citations"
+                />
               </div>
             </div>
           </div>
@@ -483,10 +468,4 @@ onMounted(async () => {
   color: var(--td-text-color-placeholder);
 }
 
-.conv-msg__citations {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
 </style>
