@@ -1,0 +1,155 @@
+# 智能知识库系统（基于 Spring Boot 与 RAG 架构）
+
+一个面向毕业设计的本地 RAG 知识库问答系统：支持 PDF/DOCX 文档上传与解析、父子分块与向量化、BM25 / 向量 / RRF 混合检索 / Cross-encoder 精排四种检索模式、SSE 流式问答、按 PDF 聚合的参考来源与原文预览、会话管理、回答反馈、推荐追问，以及管理端运行概览、检索日志、检索调试和系统设置页面。
+
+## 功能概览
+
+### 管理端（`/admin/*`）
+
+| 页面 | 路径 | 说明 |
+|---|---|---|
+| 运行概览 | `/admin/dashboard` | 知识库/文档/会话/消息/反馈/检索调用统计、近 7 天趋势、检索模式分布、检索性能、最近会话 |
+| 知识库 | `/admin/knowledge-bases` | 知识库 CRUD、名称搜索 |
+| 文档管理 | `/admin/knowledge-bases/:kbId/documents` | 拖拽上传、解析/分块/向量化状态轮询、文件名搜索 + 状态筛选、分块查看、删除 |
+| 检索日志 | `/admin/retrieval-logs` | `retrieval_log` 分页查询（模式/知识库/关键词筛选）、阶段耗时、命中结果详情、跳转会话 |
+| 检索调试 | `/admin/retrieval` | 四种检索模式调试、telemetry 展示、content 预览与全文 Tooltip |
+| 系统设置 | `/admin/settings` | 当前进程配置只读视图（架构、检索管线与开关、对话配置、模型服务、存储与数据源状态；不展示密钥） |
+
+### 对话端（`/chat/*`）
+
+- 知识库选择（会话开始后锁定）、SSE 流式回答、停止生成、Enter 发送 / Shift+Enter 换行
+- 会话历史：搜索、重命名、删除、按时间显示、侧边栏折叠
+- 参考来源按文档聚合（每份 PDF 一个来源标签），点击弹窗直接查看原始 PDF / 下载原文，支持多文档分别引用
+- 回答反馈（👍/👎，刷新后从消息接口恢复）、推荐追问（`done` 事件下发，可点击直接追问）、检索过程折叠面板
+- Markdown 渲染（markdown-it，禁用原始 HTML，自动隐藏正文行内 `[n]` 编号）
+- 浅色/深色主题、响应式布局
+
+## 技术栈
+
+- **后端**：Spring Boot 3.4.4 / Java 17 / Maven 3.9，JDBC（JdbcTemplate）
+- **存储**：MySQL 8.0（`rag_meta` 元数据、会话、反馈、检索日志）+ PostgreSQL + pgvector（`rag_kb` 父子分块与 1024 维向量）+ 本地 Lucene BM25 索引
+- **外部模型**：OpenAI 兼容 Chat LLM（如 DashScope）、Embedding（`placeholder` / `openai` / `ollama`，默认本地 Ollama `bge-m3`）、Cross-encoder Reranker（本地服务，失败自动降级为 `HYBRID_RRF`）
+- **前端**：Vue 3 + TypeScript + Vite 7 + TDesign Vue Next + Pinia + Vue Router + Axios + markdown-it
+
+## 文档
+
+- [`docs/architecture.md`](docs/architecture.md)：总体架构、数据流、跨库删除顺序、降级策略与可观测性设计
+- [`docs/api-contract.md`](docs/api-contract.md)：全部 REST/SSE 接口契约
+- [`docs/db-schema.sql`](docs/db-schema.sql)：MySQL 与 PostgreSQL 建表脚本
+- [`docs/eval-spec.md`](docs/eval-spec.md)：检索评测配置与指标定义
+- [`docs/migrations/`](docs/migrations/)：已有数据库的增量迁移脚本
+
+## 目录结构
+
+```
+backend/    Spring Boot 后端（controller / service / retrieval / repository / ingest / chat）
+frontend/   Vue 3 前端（管理端 + 对话端）
+eval/       检索评测脚本、数据集与结果（eval/results/<run-id>/）
+scripts/    本地开发脚本（run-backend.ps1：加载 .env 并启动后端）
+docs/       契约与设计文档
+```
+
+## 本地运行（Windows，无需 Docker）
+
+### 1. 环境依赖
+
+- JDK 17、Maven 3.9、Node.js 20+
+- MySQL 8.0（本机服务，端口默认 3306）
+- PostgreSQL 16+ 并安装 `pgvector` 扩展（端口默认 5432）
+- 本地 Ollama（端口 11434，拉取 `bge-m3`）——用于 Embedding
+- 本地 Reranker 服务（端口 11435，OpenAI 兼容 `/v1/rerank`）——可选，未配置/不可达时自动降级
+- 可用的 Chat LLM API（DashScope 等 OpenAI 兼容接口）
+
+### 2. 配置 `.env`
+
+```powershell
+Copy-Item .env.example .env
+```
+
+按 `.env.example` 填写：`DB_*`（PostgreSQL）、`MYSQL_*`（MySQL）、`LLM_*`、`EMBEDDING_*`、`RERANKER_URL`。`.env` 已在 `.gitignore` 中，不要提交。
+
+### 3. 初始化数据库
+
+1. 创建 MySQL 数据库 `rag_meta` 与 PostgreSQL 数据库 `rag_kb`（名称按 `.env` 为准）。
+2. 执行 `docs/db-schema.sql`：MySQL 部分在 `rag_meta` 执行，PostgreSQL 部分在 `rag_kb` 执行（确保 `CREATE EXTENSION vector` 可用）。
+3. 若数据库是在 `chat_message.feedback` 列加入之前创建的，额外执行一次：
+
+```sql
+-- docs/migrations/001_add_chat_message_feedback.sql
+ALTER TABLE chat_message ADD COLUMN feedback VARCHAR(8) DEFAULT NULL AFTER mode;
+```
+
+### 4. 启动依赖服务
+
+- 启动 MySQL、PostgreSQL。
+- 启动 Ollama 并准备 Embedding 模型（示例）：
+
+```powershell
+ollama serve
+ollama pull bge-m3
+```
+
+- 启动本地 Reranker（端口 11435，模型名与 `application.yml` 中 `app.reranker.model` 一致，默认 `qllama/bge-reranker-v2-m3`）。
+
+### 5. 启动后端
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/run-backend.ps1
+```
+
+脚本会读取 `.env` 注入环境变量（不会打印值）并执行 `mvn spring-boot:run`，默认监听 `http://127.0.0.1:8080`。
+
+健康检查（数据库状态 + LLM 配置 + Embedding/Reranker 可达性 + warnings）：
+
+```powershell
+curl.exe --noproxy "*" http://127.0.0.1:8080/api/v1/health
+```
+
+> 顶层 `status` 仍表示两个数据库是否可用（`UP`/`DEGRADED`），与评测脚本兼容；`llm` / `embedding` / `reranker` 与 `warnings` 单独给出依赖提示。
+
+### 6. 启动前端
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+访问 `http://127.0.0.1:5173`（Vite 已将 `/api` 代理到 `http://127.0.0.1:8080`）。生产构建：`npm run build`。
+
+## 应用配置（`backend/src/main/resources/application.yml`）
+
+常用应用属性（非环境变量）：
+
+- `app.chat.sse-timeout-ms`（默认 120000）、`app.chat.history-messages`（默认 6）
+- `app.chat.query-rewrite-enabled`（默认 `false`）：开启后检索前用 LLM 改写问题；失败自动回退原问题；原始问题仍用于回答提示词、标题、消息与检索日志
+- `app.llm.*`、`app.embedding.*`、`app.reranker.*`：超时与模型参数
+- `app.rrf.k`（默认 60）、`app.bm25.index-path`、`app.storage.root`
+
+## 测试与评测
+
+```powershell
+# 后端单元测试（JUnit 5 + Mockito）
+cd backend
+mvn test
+
+# 前端类型检查 + 生产构建
+cd ../frontend
+npm run build
+```
+
+检索评测（要求评测知识库只包含数据集对应语料，例如 `esp32_qa.jsonl` 只对应 `esp32_datasheet_cn.pdf`，不要混入其他 PDF）：
+
+```powershell
+python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp32_qa.jsonl
+```
+
+结果写入 `eval/results/<run-id>/`（`config.json` + 指标），评测前请确认 `/api/v1/health` 正常且 Embedding/Reranker 可用。已提交的评测结果见 `eval/results/2026-12-25-003/`。
+
+## 已知限制
+
+- 未实现登录鉴权与用户角色，管理端接口默认仅用于本地演示。
+- PDF 原文接口以完整文件流返回（未实现 HTTP Range），超大 PDF 的分段加载未优化；DOCX 暂不支持在线预览，仅支持下载。
+- 推荐追问仅针对当前会话最近一次回答（不落库）；检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
+- 反馈提交后可通过消息接口返回的 `feedback` 字段恢复高亮；不支持取消反馈（可重复提交覆盖为另一值）。
+- Embedding（Ollama）与 Reranker 为本地外部服务，演示前请通过 `/api/v1/health` 确认可达。

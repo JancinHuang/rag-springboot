@@ -1,4 +1,4 @@
-# Architecture Design (v0.1)
+# Architecture Design (v0.2)
 
 Companion to `docs/api-contract.md`, `docs/db-schema.sql`, and `docs/eval-spec.md`.
 Those files stay authoritative for endpoints, tables, modes, and metrics; this card
@@ -10,11 +10,15 @@ Monolithic, layered backend with a single-repo frontend hosting two UIs:
 
 - **Backend**: Spring Boot 3 / Java 17, one deployable service in `backend/` with layered
   packages (controller → service → retrieval → repository). It owns all writes to the stores below.
-- **Frontend**: Vue 3 in `frontend/`, two interfaces in the same repo:
-  - **Admin console** — knowledge bases, document upload/status, chunk inspection, deletion.
-  - **Client Q&A** — chat with streaming answers and citations, conversation history.
+- **Frontend**: Vue 3 in `frontend/`, two interfaces in the same repo sharing one layout shell
+  (248px sidebar with brand + 56px top bar with breadcrumb/actions, both collapsible):
+  - **Admin console** — dashboard overview, knowledge base CRUD, document upload/status and
+    chunk inspection, retrieval logs, retrieval debug, system settings (read-only, sanitized).
+  - **Client Q&A** — streaming chat with document-level reference sources (whole-PDF preview),
+    conversation history/rename/delete, answer feedback, suggested follow-up questions,
+    collapsible retrieval process details, Markdown rendering, light/dark theme.
 - **Stores** (all local on Windows dev; no Docker required for this card):
-  - MySQL `rag_meta` — business metadata, chat history, citations, retrieval logs (`MYSQL_*` env vars).
+  - MySQL `rag_meta` — business metadata, chat history, citations, feedback, retrieval logs (`MYSQL_*` env vars).
   - PostgreSQL `rag_kb` + pgvector — `parent_chunk` / `child_chunk` with `vector(1024)` (`DB_*` env vars).
   - Local Lucene index — BM25 keyword index owned by `backend/`; its directory is an application
     config property, not an environment variable (no new env vars are introduced).
@@ -92,6 +96,64 @@ flowchart TD
 - Deletion order is fixed because MySQL and PostgreSQL cannot cascade across databases (see §3).
 - Eval outputs always go to `eval/results/<run-id>/`; `config.json` records at minimum
   `embeddingModel`, `embeddingDim`, `rrfK`, `topK`, `rerankTopN`, `seed` (see `docs/eval-spec.md`).
+- The evaluation knowledge base must contain only the corpus the dataset ground truth refers to
+  (e.g. `esp32_qa.jsonl` -> only `esp32_datasheet_cn.pdf`); extra documents change recall and
+  invalidate comparisons with earlier runs.
+
+### 2.4 Chat enhancements (query rewrite, feedback, suggested questions, PDF sources)
+
+```mermaid
+flowchart LR
+    Q[User question] --> RW{app.chat.query-rewrite-enabled?}
+    RW -->|true| LLM1[LLM non-stream rewrite JSON query]
+    LLM1 -->|ok| RQ[Rewritten retrieval query]
+    LLM1 -->|fail/blank/unparseable| ORIG[Original question]
+    RW -->|false| ORIG
+    RQ --> RET[Retrieval as in 2.2]
+    ORIG --> RET
+    RET --> ANS[LLM streaming answer<br/>prompt asks for no inline n markers]
+    ANS --> SQ[Best-effort suggested questions<br/>LLM non-stream JSON array]
+    ANS --> DONE[SSE done: sessionId, messageId, telemetry, suggestedQuestions]
+```
+
+- **Query rewrite** (`app.chat.query-rewrite-enabled`, default `false`): when enabled, the LLM
+  rewrites the question into `{"query": "..."}` (strict JSON parse, <= 200 chars); only the
+  retrieval query changes. The original question remains in the answer prompt, session title,
+  user message content and `retrieval_log.query_text`. Any failure falls back to the original
+  question without failing the request.
+- **Answer prompt / citations**: the prompt no longer asks for `[n]` citation markers and the
+  frontend strips legacy markers from rendered text (code blocks preserved). The backend still
+  persists chunk-level citations (`message_citation`) for traceability and evaluation; the UI
+  collapses them into one source chip per document (`docId`) and opens the whole original PDF via
+  `GET /api/v1/documents/{docId}/file` (inline preview / `?download=true`).
+- **Feedback**: `POST /api/v1/messages/{messageId}/feedback` writes `UP`/`DOWN` to
+  `chat_message.feedback` (overwrites previous value); `GET /api/v1/conversations/{id}/messages`
+  returns `feedback` so the UI restores the highlighted thumb after reload. Existing databases
+  need `docs/migrations/001_add_chat_message_feedback.sql`.
+- **Suggested questions**: generated after the answer completes and before the `done` event from
+  the question + answer (answer truncated to 3000 chars); parsed tolerantly (JSON array, dedupe,
+  max 3). Any failure degrades to `suggestedQuestions: []`. Suggestion generation time is included
+  in `done.telemetry.total_ms`. Suggested questions are not persisted (latest answer only).
+
+### 2.5 Admin observability: dashboard, retrieval logs, system settings, health
+
+- **Dashboard** (`GET /api/v1/dashboard/overview`): read-only aggregates over MySQL
+  (`knowledge_base`, `document`, `chat_session`, `chat_message`, `retrieval_log`): counts,
+  feedback UP/DOWN, average `recall_ms`/`rerank_ms`/`ttft_ms`/`total_ms`, P95 `total_ms`
+  (nearest-rank), retrieval mode distribution, 7-day message/retrieval trend, recent 5 sessions.
+- **Retrieval logs** (`GET /api/v1/retrieval-logs`, `GET /api/v1/retrieval-logs/{id}`): paginated
+  `retrieval_log` with mode/KB/query filters; detail joins `retrieval_log_item` + `document`
+  (filename) and looks up parent `parent_index`/`content` from PostgreSQL. `message_id` links a
+  chat call to its session (`chat_message.session_id`); retrieval-debug calls have null message.
+- **System settings** (`GET /api/v1/system/settings`): read-only view of bound properties and
+  non-secret env values (engine architecture, chat/retrieval parameters and feature flags,
+  LLM/embedding/reranker settings, storage paths, datasource host/port/database + live `SELECT 1`
+  status). Passwords and API keys are never returned (only `configured`/`apiKeyConfigured`
+  booleans); URLs are stripped of userinfo and query strings.
+- **Health** (`GET /api/v1/health`): top-level `status` keeps its original meaning (MySQL and
+  PostgreSQL both `UP`), so eval scripts stay compatible. Additional fields report LLM
+  `configured`, local embedding (`ollama`) and reranker TCP reachability (`UP`/`DOWN`/`SKIPPED`/
+  `CONFIGURED`) plus a `warnings` list (URLs sanitized).
 
 ## 3. Cross-database delete order and idempotency
 
@@ -139,6 +201,9 @@ Idempotency and cleanup rules:
   read the warning/telemetry when interpreting `HYBRID_RRF_RERANK` runs.
 - **LLM / embedding endpoints** are read from `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `EMBEDDING_MODEL` only;
   failures surface via the `error` SSE event or `FAILED` document status — no silent fallbacks.
+- **Query rewrite / suggested questions**: auxiliary non-streaming LLM calls
+  (`LlmClient.complete`, `stream=false`). Rewrite failure/unusable output falls back to the
+  original question; suggested-question failure returns an empty array; neither fails the answer.
 - **Telemetry**: every retrieval/chat call logs `recall_ms` (vector + BM25 recall and RRF),
   `rerank_ms` (Cross-encoder), `ttft_ms` (streaming answer only; 0 otherwise), `total_ms` (whole
   request), and persists each citation's `parent_id` + `chunk_index` in `retrieval_log_item` /
@@ -148,19 +213,23 @@ Idempotency and cleanup rules:
 
 | Directory | Responsibility |
 |---|---|
-| `backend/` | Spring Boot 3 service: ingest pipeline, retrieval modes, RRF, reranker client, SSE chat, datasource/repository layer, local Lucene BM25 index |
-| `frontend/` | Vue 3 single-repo app with admin console (KB/document management) and client Q&A (streaming chat, citations, history) |
+| `backend/` | Spring Boot 3 service: ingest pipeline, retrieval modes, RRF, reranker client, SSE chat (rewrite/feedback/suggested questions), dashboard/retrieval-log/settings/health APIs, datasource/repository layer, local Lucene BM25 index; JUnit tests under `src/test` |
+| `frontend/` | Vue 3 single-repo app: admin console (dashboard, KB/document management, retrieval logs, retrieval debug, system settings) and client Q&A (streaming chat, document-level PDF sources, feedback, suggested questions, history) sharing one layout shell |
 | `eval/` | `eval/datasets/` ground truth (read-only), eval runner calling `/api/v1/retrieval/search`, `eval/results/<run-id>/` outputs |
 | `scripts/` | Local Windows dev helpers (starting services, loading schema, running eval) |
-| `docs/` | Contracts (`api-contract.md`, `db-schema.sql`, `eval-spec.md`) and this card |
+| `docs/` | Contracts (`api-contract.md`, `db-schema.sql`, `eval-spec.md`), migrations and this card |
 
 **Windows local dev (no Docker)**:
 
 - Run MySQL 8.0 and PostgreSQL 16 with the pgvector extension installed natively; create databases
-  `rag_meta` (MySQL) and `rag_kb` (PostgreSQL) and apply `docs/db-schema.sql` per section.
+  `rag_meta` (MySQL) and `rag_kb` (PostgreSQL) and apply `docs/db-schema.sql` per section
+  (plus `docs/migrations/001_add_chat_message_feedback.sql` for databases created before the
+  `feedback` column existed).
 - Connection config uses only existing env vars: MySQL `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DB`,
   `MYSQL_USER` (`root`), `MYSQL_PASSWORD`; PostgreSQL `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`,
   `DB_PASSWORD`. Do not introduce new datasource env var names.
 - `docker-compose.yml` remains available as a reference for service ports and database names but is
   not used in this environment.
 - Integration commands are run from PowerShell; `eval/` scripts should be runnable without Docker.
+- `GET /api/v1/health` reports database status plus LLM/embedding/reranker dependency hints;
+  check it before demos/eval runs (the local Ollama embedding service and reranker must be up).

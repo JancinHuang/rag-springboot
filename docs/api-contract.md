@@ -150,7 +150,7 @@ Rewrite failure or unusable output falls back to the original question. Default 
 | PUT | `/api/v1/conversations/{sessionId}` | Rename session: body `{ "title": "string" }`; `title` is trimmed, must be non-blank and at most 255 characters (otherwise 400); unknown session -> 404; returns `ApiResponse.ok(null)` |
 
 `ConversationResponse`: `{ "id", "kbId", "title", "createdAt", "updatedAt" }`.
-`MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }`.
+`MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "feedback", "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (`feedback` is `"UP"`, `"DOWN"` or `null`).
 
 ### Messages
 
@@ -173,6 +173,7 @@ Rewrite failure or unusable output falls back to the original question. Default 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/v1/system/settings` | Read-only view of the current process configuration for the admin system settings page: server limits, engine architecture, chat/retrieval parameters and feature flags, LLM/embedding/reranker settings, storage paths, datasource host/port/database and live `UP`/`DOWN` status. Secrets (passwords, API keys) are never returned; only `apiKeyConfigured`/`configured` booleans. URLs are stripped of credentials/query strings. Returns `ApiResponse<SystemSettingsResponse>` |
+| GET | `/api/v1/health` | Connectivity probe: `status` is `UP` when MySQL and PostgreSQL are both reachable (`DEGRADED` otherwise); `mysql`/`postgres` carry `status` (+ `error` when down); `llm` reports `configured`/`status`; `embedding` reports `provider`/`configured`/`status` (local `ollama` TCP reachability `UP`/`DOWN`, remote `CONFIGURED`, or `SKIPPED`); `reranker` reports `configured`/`status` (`UP`/`DOWN`/`SKIPPED`); `warnings` lists dependency hints with sanitized URLs |
 
 ### Dashboard
 
