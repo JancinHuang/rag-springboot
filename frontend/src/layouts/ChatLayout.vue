@@ -2,6 +2,8 @@
 import {
   ArrowLeftIcon,
   ChatIcon,
+  MenuFoldIcon,
+  MenuUnfoldIcon,
   MoonIcon,
   SunnyIcon,
 } from 'tdesign-icons-vue-next'
@@ -13,7 +15,7 @@ import {
   Skeleton,
   Tooltip,
 } from 'tdesign-vue-next'
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
 import { useChatStore } from '@/stores/chat'
@@ -34,6 +36,29 @@ const kbOptions = computed(() => kbStore.items.map((kb) => ({ label: kb.name, va
 const showSkeleton = computed(
   () => conversationStore.loading && conversationStore.items.length === 0,
 )
+
+const SIDEBAR_STORAGE_KEY = 'rag-chat-sidebar-collapsed'
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1'
+  } catch {
+    // Storage can be unavailable (e.g. privacy mode); fall back to expanded.
+    return false
+  }
+}
+
+const sidebarCollapsed = ref(readSidebarCollapsed())
+
+function toggleSidebar(): void {
+  const next = !sidebarCollapsed.value
+  sidebarCollapsed.value = next
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0')
+  } catch {
+    // Persisting is best-effort; the toggle still works for this visit.
+  }
+}
 
 function goAdmin(): void {
   void router.push('/admin/knowledge-bases')
@@ -143,9 +168,22 @@ onMounted(async () => {
 <template>
   <div class="chat-layout">
     <header class="chat-header">
-      <div class="chat-header__brand">
-        <img src="/favicon.svg" alt="" class="chat-header__logo" />
-        <span class="chat-header__name">智能知识库</span>
+      <div class="chat-header__left">
+        <Tooltip v-if="sidebarCollapsed" content="展开会话列表">
+          <Button
+            shape="circle"
+            variant="text"
+            class="chat-header__expand"
+            aria-label="展开会话列表"
+            @click="toggleSidebar"
+          >
+            <template #icon><MenuUnfoldIcon /></template>
+          </Button>
+        </Tooltip>
+        <div class="chat-header__brand">
+          <img src="/favicon.svg" alt="" class="chat-header__logo" />
+          <span class="chat-header__name">智能知识库</span>
+        </div>
       </div>
 
       <div class="chat-header__actions">
@@ -178,48 +216,67 @@ onMounted(async () => {
     </header>
 
     <div class="chat-body">
-      <aside class="chat-sidebar">
-        <Button theme="primary" block class="chat-sidebar__new" @click="startNewChat">
-          <template #icon><ChatIcon /></template>
-          新对话
-        </Button>
-
-        <p class="chat-sidebar__label">历史对话</p>
-
-        <div class="chat-sidebar__list">
-          <div v-if="showSkeleton" class="chat-sidebar__skeleton">
-            <Skeleton
-              v-for="n in 4"
-              :key="n"
-              theme="text"
-              :row-col="[{ width: '70%', height: '16px' }]"
-            />
+      <aside
+        class="chat-sidebar"
+        :class="{ 'chat-sidebar--collapsed': sidebarCollapsed }"
+        :aria-hidden="sidebarCollapsed"
+      >
+        <div class="chat-sidebar__inner">
+          <div class="chat-sidebar__head">
+            <Button theme="primary" class="chat-sidebar__new" @click="startNewChat">
+              <template #icon><ChatIcon /></template>
+              新对话
+            </Button>
+            <Tooltip content="收起会话列表">
+              <Button
+                variant="text"
+                shape="square"
+                class="chat-sidebar__collapse"
+                aria-label="收起会话列表"
+                @click="toggleSidebar"
+              >
+                <template #icon><MenuFoldIcon /></template>
+              </Button>
+            </Tooltip>
           </div>
-          <Empty
-            v-else-if="conversationStore.isEmpty"
-            title="暂无历史对话"
-            description="发起新对话后，历史会出现在这里。"
-          />
-          <ul v-else class="chat-history">
-            <li
-              v-for="conversation in conversationStore.items"
-              :key="conversation.id"
-              class="chat-history__item"
-              :class="{ 'chat-history__item--active': conversation.id === chatStore.sessionId }"
-              role="button"
-              tabindex="0"
-              @click="handleSelectConversation(conversation)"
-              @keydown.enter="handleSelectConversation(conversation)"
-            >
-              <ChatIcon class="chat-history__icon" />
-              <div class="chat-history__main">
-                <p class="chat-history__title" :title="conversation.title">
-                  {{ conversation.title }}
-                </p>
-                <p class="chat-history__time">{{ fromNow(conversation.updatedAt) }}</p>
-              </div>
-            </li>
-          </ul>
+
+          <p class="chat-sidebar__label">历史对话</p>
+
+          <div class="chat-sidebar__list">
+            <div v-if="showSkeleton" class="chat-sidebar__skeleton">
+              <Skeleton
+                v-for="n in 4"
+                :key="n"
+                theme="text"
+                :row-col="[{ width: '70%', height: '16px' }]"
+              />
+            </div>
+            <Empty
+              v-else-if="conversationStore.isEmpty"
+              title="暂无历史对话"
+              description="发起新对话后，历史会出现在这里。"
+            />
+            <ul v-else class="chat-history">
+              <li
+                v-for="conversation in conversationStore.items"
+                :key="conversation.id"
+                class="chat-history__item"
+                :class="{ 'chat-history__item--active': conversation.id === chatStore.sessionId }"
+                role="button"
+                tabindex="0"
+                @click="handleSelectConversation(conversation)"
+                @keydown.enter="handleSelectConversation(conversation)"
+              >
+                <ChatIcon class="chat-history__icon" />
+                <div class="chat-history__main">
+                  <p class="chat-history__title" :title="conversation.title">
+                    {{ conversation.title }}
+                  </p>
+                  <p class="chat-history__time">{{ fromNow(conversation.updatedAt) }}</p>
+                </div>
+              </li>
+            </ul>
+          </div>
         </div>
       </aside>
 
@@ -250,11 +307,32 @@ onMounted(async () => {
   background-color: var(--td-bg-color-container);
 }
 
+.chat-header__left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .chat-header__brand {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.chat-header__expand {
+  flex: none;
+  animation: chat-expand-in 0.15s ease;
+}
+
+@keyframes chat-expand-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .chat-header__logo {
@@ -301,14 +379,58 @@ onMounted(async () => {
 .chat-sidebar {
   flex: 0 0 280px;
   width: 280px;
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
+  overflow: hidden;
   border-right: 1px solid var(--td-component-stroke);
   background-color: var(--td-bg-color-container);
+  transition:
+    flex-basis 0.2s ease,
+    width 0.2s ease,
+    border-right-width 0.2s ease;
+}
+
+.chat-sidebar--collapsed {
+  flex-basis: 0;
+  width: 0;
+  border-right-width: 0;
+}
+
+.chat-sidebar__inner {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  height: 100%;
+  padding: 12px;
+  box-sizing: border-box;
+  transition:
+    opacity 0.15s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0s;
+}
+
+.chat-sidebar--collapsed .chat-sidebar__inner {
+  opacity: 0;
+  transform: translateX(-16px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.15s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0.2s;
+}
+
+.chat-sidebar__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .chat-sidebar__new {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-sidebar__collapse {
   flex: none;
 }
 
