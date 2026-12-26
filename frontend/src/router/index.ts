@@ -83,6 +83,12 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '回答反馈' },
       },
       {
+        path: 'audit-logs',
+        name: 'AuditLogs',
+        component: () => import('@/views/admin/AuditLogs.vue'),
+        meta: { requiresAuth: true, title: '审计日志' },
+      },
+      {
         path: 'settings',
         name: 'SystemSettings',
         component: () => import('@/views/admin/SystemSettings.vue'),

@@ -292,6 +292,19 @@ export interface SampleQuestionRequest {
   sortOrder?: number
 }
 
+/** One audit log entry (GET /api/v1/audit-logs). */
+export interface AuditLogResponse {
+  id: number
+  bizType: string
+  bizId: string
+  bizName: string | null
+  operation: string
+  operator: string
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  createdAt: string
+}
+
 /** One assistant answer with UP/DOWN feedback, enriched for admin review (GET /api/v1/feedback). */
 export interface FeedbackRecordResponse {
   messageId: string
