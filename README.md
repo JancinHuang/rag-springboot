@@ -134,6 +134,12 @@ npm run dev
 
 ## 测试与评测
 
+一键启动全部依赖与前后端（Ollama → tiebreak Reranker → 后端 → 前端，并轮询 `/api/v1/health` 直到就绪）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-demo.ps1
+```
+
 ```powershell
 # 后端单元测试（JUnit 5 + Mockito）
 cd backend
@@ -142,6 +148,10 @@ mvn test
 # 前端类型检查 + 生产构建
 cd ../frontend
 npm run build
+
+# UI 冒烟测试（需要后端 8080 + 前端 5173 运行中，headless Chrome）
+cd ..
+node e2e/smoke.mjs
 ```
 
 检索评测（要求评测知识库只包含数据集对应语料，例如 `esp32_qa.jsonl` 只对应 `esp32_datasheet_cn.pdf`，不要混入其他 PDF）：
