@@ -77,6 +77,12 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '示例问题' },
       },
       {
+        path: 'feedback',
+        name: 'FeedbackRecords',
+        component: () => import('@/views/admin/FeedbackRecords.vue'),
+        meta: { requiresAuth: true, title: '回答反馈' },
+      },
+      {
         path: 'settings',
         name: 'SystemSettings',
         component: () => import('@/views/admin/SystemSettings.vue'),

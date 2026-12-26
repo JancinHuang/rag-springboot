@@ -78,7 +78,11 @@ const kpis = computed(() => {
       label: '回答反馈',
       value: d.feedbackUp + d.feedbackDown,
       unit: '条',
-      sub: `👍 ${d.feedbackUp} · 👎 ${d.feedbackDown}`,
+      sub: `👍 ${d.feedbackUp} · 👎 ${d.feedbackDown} · 好评率 ${
+        d.feedbackUp + d.feedbackDown > 0
+          ? Math.round((d.feedbackUp / (d.feedbackUp + d.feedbackDown)) * 100)
+          : 0
+      }%`,
     },
   ]
 })
@@ -160,6 +164,10 @@ function goDebug(): void {
 
 function goSettings(): void {
   void router.push('/admin/settings')
+}
+
+function goFeedback(): void {
+  void router.push('/admin/feedback')
 }
 
 onMounted(load)
@@ -296,6 +304,7 @@ onMounted(load)
       <div class="dash-shortcuts">
         <Button variant="outline" @click="goLogs">检索日志</Button>
         <Button variant="outline" @click="goDebug">检索调试</Button>
+        <Button variant="outline" @click="goFeedback">回答反馈</Button>
         <Button variant="outline" @click="goSettings">系统设置</Button>
       </div>
     </template>

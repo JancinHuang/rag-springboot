@@ -291,3 +291,17 @@ export interface SampleQuestionRequest {
   question?: string
   sortOrder?: number
 }
+
+/** One assistant answer with UP/DOWN feedback, enriched for admin review (GET /api/v1/feedback). */
+export interface FeedbackRecordResponse {
+  messageId: string
+  sessionId: string
+  sessionTitle: string | null
+  kbId: string
+  kbName: string | null
+  question: string | null
+  answer: string
+  mode: string | null
+  rating: 'UP' | 'DOWN' | string
+  createdAt: string
+}

@@ -181,6 +181,12 @@ Rewrite failure or unusable output falls back to the original question. Default 
 |---|---|---|
 | GET | `/api/v1/dashboard/overview` | Aggregated admin dashboard metrics: knowledge bases, documents (total/ready/processing/failed), conversations, messages, assistant messages, feedback UP/DOWN counts, retrieval logs (total and chat), average `recallMs`/`rerankMs`/`ttftMs`/`totalMs`, P95 `totalMs`, retrieval `modeDistribution`, 7-day `dailyTrend` (`date`, `messages`, `retrievals`), and `recentConversations` (top 5). Returns `ApiResponse<DashboardOverviewResponse>` |
 
+### Feedback review
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/feedback` | Admin review of answer feedback (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `rating` (`UP` or `DOWN`; other values -> 400); each item contains `messageId`, `sessionId`, `sessionTitle`, `kbId`, `kbName`, `question` (nearest preceding user message), `answer`, `mode`, `rating`, `createdAt`; returns `ApiResponse<PageResponse<FeedbackRecordResponse>>` |
+
 ### Sample questions
 
 | Method | Path | Description |

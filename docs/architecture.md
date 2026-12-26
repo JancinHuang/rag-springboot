@@ -126,10 +126,15 @@ flowchart LR
   persists chunk-level citations (`message_citation`) for traceability and evaluation; the UI
   collapses them into one source chip per document (`docId`) and opens the whole original PDF via
   `GET /api/v1/documents/{docId}/file` (inline preview / `?download=true`).
-- **Feedback**: `POST /api/v1/messages/{messageId}/feedback` writes `UP`/`DOWN` to
-  `chat_message.feedback` (overwrites previous value); `GET /api/v1/conversations/{id}/messages`
-  returns `feedback` so the UI restores the highlighted thumb after reload. Existing databases
-  need `docs/migrations/001_add_chat_message_feedback.sql`.
+- **Feedback** (`POST /api/v1/messages/{messageId}/feedback`, `GET /api/v1/feedback`):
+  feedback writes `UP`/`DOWN` to `chat_message.feedback` (overwrites previous value) and is
+  returned by `GET /api/v1/conversations/{id}/messages` so the chat UI restores the highlighted
+  thumb after reload. Feedback is a manual quality signal (it does not change retrieval or answer
+  generation): the admin "回答反馈" page lists UP/DOWN records with the knowledge base, the
+  preceding user question, the answer (Markdown), mode and time, supports rating filtering, a
+  detail dialog and a "查看会话" jump for bad-case review; the dashboard shows UP/DOWN counts and
+  the positive-feedback rate. Existing databases need
+  `docs/migrations/001_add_chat_message_feedback.sql`.
 - **Suggested questions**: generated after the answer completes and before the `done` event from
   the question + answer (answer truncated to 3000 chars); parsed tolerantly (JSON array, dedupe,
   max 3). Any failure degrades to `suggestedQuestions: []`. Suggestion generation time is included

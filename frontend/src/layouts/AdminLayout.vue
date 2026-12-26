@@ -11,6 +11,7 @@ import {
   SearchIcon,
   SettingIcon,
   SunnyIcon,
+  ThumbUpIcon,
 } from 'tdesign-icons-vue-next'
 import { computed, ref, type Component } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
@@ -30,6 +31,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/admin/retrieval-logs', label: '检索日志', icon: HistoryIcon },
   { path: '/admin/retrieval', label: '检索调试', icon: SearchIcon },
   { path: '/admin/sample-questions', label: '示例问题', icon: LightbulbIcon },
+  { path: '/admin/feedback', label: '回答反馈', icon: ThumbUpIcon },
   { path: '/admin/settings', label: '系统设置', icon: SettingIcon },
 ]
 
