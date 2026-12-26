@@ -167,6 +167,14 @@ flowchart LR
   KB delete), ordered by `sort_order`; the admin page manages CRUD, the chat welcome screen loads
   only the selected KB's questions and shows nothing when none are configured. Existing databases
   need `docs/migrations/003_add_sample_question.sql`.
+- **Audit logs** (`GET /api/v1/audit-logs`): best-effort mutation audit trail in MySQL `audit_log`
+  written by `AuditLogService.record(...)` (never fails the business operation) for knowledge base
+  create/update/delete (with stored-file cleanup), document upload/delete, conversation
+  rename/delete, sample-question create/update/delete and answer feedback submit/overwrite. Each row
+  stores `biz_type`, `biz_id`, `biz_name`, `operation`, `operator` (`admin` until auth exists) and
+  `before_json`/`after_json` snapshots; the admin "审计日志" page filters by business/operation and
+  shows a field-level diff plus raw snapshots. Existing databases need
+  `docs/migrations/004_add_audit_log.sql`.
 
 ## 3. Cross-database delete order and idempotency
 

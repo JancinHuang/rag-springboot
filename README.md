@@ -15,6 +15,7 @@
 | 检索调试 | `/admin/retrieval` | 四种检索模式调试、telemetry 展示、content 预览与全文 Tooltip |
 | 示例问题 | `/admin/sample-questions` | 按知识库配置对话端欢迎页示例问题（新增/编辑/删除、排序、知识库筛选） |
 | 回答反馈 | `/admin/feedback` | 查看用户对回答的点赞/点踩记录（筛选、详情弹窗、查看会话、Markdown 回答全文），用于人工评估与低质量回答复盘 |
+| 审计日志 | `/admin/audit-logs` | 业务变更审计：按业务类型/操作筛选，详情展示字段级变更前后对比与原始 JSON 快照 |
 | 系统设置 | `/admin/settings` | 当前进程配置只读视图（架构、检索管线与开关、对话配置、模型服务、存储与数据源状态；不展示密钥） |
 
 ### 对话端（`/chat/*`）
@@ -40,7 +41,7 @@
 - [`docs/api-contract.md`](docs/api-contract.md)：全部 REST/SSE 接口契约
 - [`docs/db-schema.sql`](docs/db-schema.sql)：MySQL 与 PostgreSQL 建表脚本
 - [`docs/eval-spec.md`](docs/eval-spec.md)：检索评测配置与指标定义
-- [`docs/testing.md`](docs/testing.md)：测试策略、28 个后端单元测试、接口/UI 冒烟与评测结果记录
+- [`docs/testing.md`](docs/testing.md)：测试策略、32 个后端单元测试、接口/UI 冒烟与评测结果记录
 - [`docs/migrations/`](docs/migrations/)：已有数据库的增量迁移脚本
 
 ## 目录结构
@@ -84,6 +85,7 @@ ALTER TABLE chat_message ADD COLUMN feedback VARCHAR(8) DEFAULT NULL AFTER mode;
 -- docs/migrations/002_add_chat_message_suggested_questions.sql
 ALTER TABLE chat_message ADD COLUMN suggested_questions TEXT DEFAULT NULL AFTER feedback;
 -- docs/migrations/003_add_sample_question.sql（新建 sample_question 表，见文件内容）
+-- docs/migrations/004_add_audit_log.sql（新建 audit_log 表，见文件内容）
 ```
 
 ### 4. 启动依赖服务
@@ -166,7 +168,7 @@ python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp3
 ## 已知限制
 
 - 未实现登录鉴权与用户角色，管理端接口默认仅用于本地演示。
-- PDF 原文接口以完整文件流返回（未实现 HTTP Range），超大 PDF 的分段加载未优化；DOCX 暂不支持在线预览，仅支持下载。
+- PDF 原文接口支持单段 HTTP Range 请求（`206 Partial Content` / `Content-Range` / `416`），浏览器内嵌预览可按需分段加载；整本 PDF 仍会完整下载到浏览器用于预览，超大 PDF 的分段渲染未优化；DOCX 暂不支持在线预览，仅支持下载。
 - 推荐追问在回答完成时同步生成（会纳入 `done.telemetry.total_ms`），生成失败降级为空数组；结果随 assistant 消息落库（`chat_message.suggested_questions`），历史会话也会显示。检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
 - 反馈提交后可通过消息接口返回的 `feedback` 字段恢复高亮；不支持取消反馈（可重复提交覆盖为另一值）。
 - Embedding（Ollama）与 Reranker 为本地外部服务，演示前请通过 `/api/v1/health` 确认可达。

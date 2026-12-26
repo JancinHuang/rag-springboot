@@ -4,17 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository state
 
-This is an early-stage scaffold. As of the initial commit, the only content is infrastructure config and planning docs:
+This is an implemented graduation-project RAG knowledge-base system, now in its wrap-up phase. Do not add new large features (audit-log extensions, keyword mapping, Agent, authentication, etc.).
 
-- `docker-compose.yml` — local PostgreSQL (pgvector) + MySQL services
-- `.env.example` — environment variable template
-- `docs/` — Word `.doc` proposals (Chinese) describing the planned RAG knowledge-base system, plus the authoritative contracts:
+- `backend/` — Spring Boot 3.4.4 / Java 17 / Maven service: knowledge-base and document CRUD, PDF/DOCX ingest with parent/child chunking and pgvector embeddings, four retrieval modes (`VECTOR`, `BM25`, `HYBRID_RRF`, `HYBRID_RRF_RERANK`) with RRF and cross-encoder rerank, SSE chat streaming (query rewrite, suggested questions, answer feedback), admin APIs (dashboard, retrieval logs, retrieval debug, sample questions, feedback review, audit logs, system settings, health). JUnit 5 + Mockito tests under `src/test` (9 test classes, 32 cases).
+- `frontend/` — Vue 3 + TypeScript + Vite 7 + TDesign + Pinia app with an admin console (`/admin/*`: dashboard, knowledge bases, documents, retrieval logs, retrieval debug, sample questions, feedback, audit logs, system settings) and a chat UI (`/chat/*`: SSE streaming, conversation history, PDF source preview, feedback, suggested questions).
+- `eval/` — retrieval benchmark runner (`run_eval.py`), ground-truth dataset (`datasets/esp32_qa.jsonl`), eval corpus (`esp32_datasheet_cn.pdf`) and committed results (`results/<run-id>/config.json` + metrics).
+- `scripts/` — local Windows helpers: `run-backend.ps1` (loads `.env` and starts the backend), `start-demo.ps1` (starts Ollama, reranker, backend, frontend and waits for health).
+- `e2e/` — `smoke.mjs` headless-Chrome smoke test over the admin pages and chat welcome screen.
+- `docs/` — authoritative contracts and design docs:
   - `docs/api-contract.md` — endpoints, retrieval modes, telemetry fields
   - `docs/db-schema.sql` — MySQL (`rag_meta`) + PostgreSQL/pgvector (`rag_kb`) tables
+  - `docs/architecture.md` — architecture, data flows, degradation and deletion rules
   - `docs/eval-spec.md` — retrieval experiment configs, dataset format, metrics
-- `backend/`, `frontend/`, `eval/`, `scripts/` — empty directories reserved for code
+  - `docs/testing.md` — test strategy and recorded unit/API/UI/eval results
+  - `docs/migrations/` — incremental migrations for existing databases (`001`–`004`)
+- `docker-compose.yml` / `.env.example` — optional containerized databases and env template (local dev runs MySQL/PostgreSQL natively).
 
-There is no build system, source code, or test suite yet; do not assume Maven/npm commands exist until those are added.
+Key commands: `cd backend && mvn test`, `cd frontend && npm run build`, `node e2e/smoke.mjs` (requires backend 8080 + frontend 5173 running), and `python eval/run_eval.py --kb-id <id> --dataset eval/datasets/esp32_qa.jsonl`.
 
 ## Local infrastructure
 

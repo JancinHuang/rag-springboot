@@ -187,6 +187,12 @@ Rewrite failure or unusable output falls back to the original question. Default 
 |---|---|---|
 | GET | `/api/v1/feedback` | Admin review of answer feedback (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `rating` (`UP` or `DOWN`; other values -> 400); each item contains `messageId`, `sessionId`, `sessionTitle`, `kbId`, `kbName`, `question` (nearest preceding user message), `answer`, `mode`, `rating`, `createdAt`; returns `ApiResponse<PageResponse<FeedbackRecordResponse>>` |
 
+### Audit logs
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/audit-logs` | Paginated business mutation audit trail (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `bizType` (`KNOWLEDGE_BASE`/`DOCUMENT`/`CONVERSATION`/`SAMPLE_QUESTION`/`MESSAGE_FEEDBACK`), optional `operation` (`CREATE`/`UPDATE`/`DELETE`/`FEEDBACK`); invalid filters -> 400; items contain `id`, `bizType`, `bizId`, `bizName`, `operation`, `operator`, `before`/`after` (JSON snapshots or null), `createdAt`; returns `ApiResponse<PageResponse<AuditLogResponse>>` |
+
 ### Sample questions
 
 | Method | Path | Description |

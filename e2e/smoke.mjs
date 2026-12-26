@@ -106,6 +106,12 @@ const CASES = [
     check: `!!document.querySelector('.fb-page')`,
   },
   {
+    name: 'admin audit logs',
+    url: '/admin/audit-logs',
+    wait: 4000,
+    check: `!!document.querySelector('.audit-page')`,
+  },
+  {
     name: 'admin system settings',
     url: '/admin/settings',
     wait: 4000,

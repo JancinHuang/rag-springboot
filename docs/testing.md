@@ -9,7 +9,7 @@
 | JDK / Maven | Java 17 / Maven 3.9 |
 | 后端 | Spring Boot 3.4.4，端口 `8080` |
 | 前端 | Vue 3 + TypeScript + Vite 7，端口 `5173`（`/api` 代理到 8080） |
-| 数据库 | MySQL 8.0（`rag_meta`）+ PostgreSQL 16 + pgvector（`rag_kb`） |
+| 数据库 | MySQL 8.0（`rag_meta`）+ PostgreSQL 17 + pgvector（`rag_kb`） |
 | 模型服务 | DashScope 兼容 LLM；本地 Ollama `bge-m3`（11434）；本地 tiebreak Reranker `qllama/bge-reranker-v2-m3`（11435） |
 | 浏览器 | Headless Chrome（DevTools Protocol，`C:/Program Files/Google/Chrome/Application/chrome.exe`） |
 
@@ -24,7 +24,7 @@ cd backend
 mvn test
 ```
 
-最近一次结果：**8 个测试类、28 个用例，0 failures / 0 errors**。
+最近一次结果：**9 个测试类、32 个用例，0 failures / 0 errors**。
 
 | 测试类 | 用例数 | 覆盖点 |
 |---|---|---|
@@ -36,6 +36,7 @@ mvn test
 | `HealthControllerTest` | 2 | 数据库与依赖状态字段、告警信息、DEGRADED 判定、URL 脱敏 |
 | `SampleQuestionServiceTest` | 5 | 示例问题 trim/默认排序、空/超长/非法 KB/非法排序校验、更新保留字段、404、按 KB 列表校验 |
 | `FeedbackServiceTest` | 3 | 反馈审核分页/rating 筛选校验与参数归一化 |
+| `AuditLogServiceTest` | 4 | 审计快照序列化写入、数据库异常吞掉不破坏业务、分页与 bizType/operation 筛选校验 |
 
 ## 3. 接口验证（curl / Python urllib）
 
@@ -50,6 +51,7 @@ mvn test
 | `POST/DELETE /api/v1/conversations/*`、`PUT /api/v1/conversations/{id}` | 重命名 trim/空 400/未知 404；删除会话；消息与引用级联删除 | 通过 |
 | `POST /api/v1/messages/{id}/feedback` | UP/DOWN 覆盖写入；非法 rating/缺失 → 400；未知消息 → 404；`GET messages` 返回 `feedback` 用于前端恢复 | 通过 |
 | `GET /api/v1/feedback` | 列表含知识库、会话、用户问题、回答全文、模式、rating、时间；`rating=UP/DOWN` 过滤；非法 rating → 400 | 通过 |
+| `GET /api/v1/audit-logs` | 知识库新增/修改/删除、示例问题新增/修改/删除产生 6 条记录（含 before/after 快照）；`bizType`/`operation` 组合过滤；非法过滤值 → 400 | 通过 |
 | `POST /api/v1/chat/stream` | SSE 顺序 `citations → delta* → done`；`done` 含 `suggestedQuestions`；推荐追问与 assistant 消息落库；历史消息接口返回 `suggestedQuestions`；prompt 不再要求行内 `[n]` 编号 | 通过 |
 | `sample-questions` CRUD | 创建 trim/默认 sortOrder；按 KB 排序列表；更新/删除；空问题 400；超长 400；未知 KB 404；非法排序 400 | 通过 |
 | 问题重写（`app.chat.query-rewrite-enabled=true`） | 改写成功时日志记录 original → rewritten，聊天 citations 与用改写 query 检索结果一致；LLM 超时时自动回退原问题，检索仍继续 | 通过 |
@@ -71,6 +73,7 @@ node e2e/smoke.mjs   # headless Chrome 访问各页面检查关键元素与运�
 - `/admin/retrieval`
 - `/admin/sample-questions`
 - `/admin/feedback`
+- `/admin/audit-logs`
 - `/admin/settings`（5 个配置分区）
 - `/admin/conversations` → 重定向到 `/admin/knowledge-bases`
 - `/chat`（侧边栏 + 输入卡片 + 空状态/消息区）
@@ -89,6 +92,7 @@ node e2e/smoke.mjs   # headless Chrome 访问各页面检查关键元素与运�
 | 运行概览 | KPI、近 7 天双柱趋势、模式分布、检索性能、最近会话、快捷入口 |
 | 示例问题 | 管理端 CRUD/筛选/排序；对话端欢迎页按 KB 加载、未配置不显示、点击填入输入框 |
 | 回答反馈 | 对话端点赞/点踩高亮与刷新恢复；管理端反馈列表、好评/差评筛选、详情弹窗 Markdown 回答、查看会话；Dashboard 好评率 |
+| 审计日志 | 管理端业务类型/操作类型筛选（知识库+修改 → 1 条）、详情字段级 diff（id 未变更不高亮，name/description 高亮）、原始快照 JSON |
 | 对话端 | SSE 流式、停止生成、Enter/Shift+Enter、自动滚动策略、复制、推荐追问点击发送并能落库回显、参考来源按 PDF 聚合、PDF 原文预览（Range）、多文档分别引用、行内 `[n]` 编号清理、Markdown 渲染（代码块内 `arr[1]` 保留）、深色模式 |
 
 ## 6. 检索评测

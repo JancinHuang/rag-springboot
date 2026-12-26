@@ -22,7 +22,7 @@ It visits each admin page and the chat welcome screen in headless Chrome via the
 
 - `/` → `/admin/dashboard` (KPI cards)
 - `/admin/knowledge-bases`, `/admin/retrieval-logs`, `/admin/retrieval`
-- `/admin/sample-questions`, `/admin/feedback`, `/admin/settings`
+- `/admin/sample-questions`, `/admin/feedback`, `/admin/audit-logs`, `/admin/settings`
 - `/admin/conversations` → redirect to `/admin/knowledge-bases`
 - `/chat` welcome screen
 
