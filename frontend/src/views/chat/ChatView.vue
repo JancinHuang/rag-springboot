@@ -500,11 +500,6 @@ watch(
                 <span class="chat-msg__dots" aria-hidden="true"><i /><i /><i /></span>
               </p>
             </div>
-            <CitationList
-              v-if="chatStore.streamingCitations.length"
-              :citations="chatStore.streamingCitations"
-              :kb-id="chatStore.selectedKbId"
-            />
           </div>
         </div>
       </div>

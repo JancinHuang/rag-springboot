@@ -112,8 +112,9 @@ flowchart LR
     RQ --> RET[Retrieval as in 2.2]
     ORIG --> RET
     RET --> ANS[LLM streaming answer<br/>prompt asks for no inline n markers]
-    ANS --> SQ[Best-effort suggested questions<br/>LLM non-stream JSON array]
-    ANS --> DONE[SSE done: sessionId, messageId, telemetry, suggestedQuestions]
+    ANS --> SEL[Best-effort used-document selection<br/>LLM non-stream JSON array of doc indices]
+    SEL --> SQ[Best-effort suggested questions<br/>LLM non-stream JSON array]
+    SEL --> DONE[SSE done: sessionId, messageId, telemetry,<br/>suggestedQuestions, usedDocIds]
 ```
 
 - **Query rewrite** (`app.chat.query-rewrite-enabled`, default `false`): when enabled, the LLM
@@ -126,6 +127,13 @@ flowchart LR
   persists chunk-level citations (`message_citation`) for traceability and evaluation; the UI
   collapses them into one source chip per document (`docId`) and opens the whole original PDF via
   `GET /api/v1/documents/{docId}/file` (inline preview / `?download=true`).
+- **Used-document filtering**: after the answer completes, `CitationSelector` runs one
+  best-effort non-streaming LLM call that selects which candidate documents the answer actually
+  used (single-document retrieval skips the call); only those documents' citations are persisted
+  and shown as source chips. The `done` event carries `usedDocIds`, and the chat client hides
+  candidate citations while streaming and renders only the selected documents. Any selection
+  failure falls back to the top-ranked document; an explicit empty selection shows no sources.
+  `retrieval_log` / `retrieval_log_item` still record every retrieval candidate.
 - **Feedback** (`POST /api/v1/messages/{messageId}/feedback`, `GET /api/v1/feedback`):
   feedback writes `UP`/`DOWN` to `chat_message.feedback` (overwrites previous value) and is
   returned by `GET /api/v1/conversations/{id}/messages` so the chat UI restores the highlighted
@@ -226,6 +234,11 @@ Idempotency and cleanup rules:
   read the warning/telemetry when interpreting `HYBRID_RRF_RERANK` runs.
 - **LLM / embedding endpoints** are read from `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `EMBEDDING_MODEL` only;
   failures surface via the `error` SSE event or `FAILED` document status — no silent fallbacks.
+  Transient LLM IO failures (e.g. `Connection reset` on a stale keep-alive socket) and retryable
+  HTTP statuses (429/5xx) are retried up to `app.llm.max-retries` (default 2) with exponential
+  backoff (`app.llm.retry-backoff-ms`, default 500 ms). A streaming call is only retried while no
+  `delta` has been emitted yet, so partial answer text is never duplicated; after all attempts
+  fail the error still surfaces via SSE `error` (502/504/etc.).
 - **Query rewrite / suggested questions**: auxiliary non-streaming LLM calls
   (`LlmClient.complete`, `stream=false`). Rewrite failure/unusable output falls back to the
   original question; suggested-question failure returns an empty array; neither fails the answer.

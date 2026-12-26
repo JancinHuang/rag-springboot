@@ -122,9 +122,9 @@ Request:
 ```
 
 Event order:
-1. `event: citations` — `data`: `{ "sessionId", "messageId", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }`
+1. `event: citations` — `data`: `{ "sessionId", "messageId", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (all retrieved candidates, used for the in-client filter)
 2. `event: delta` (zero or more) — `data`: `{ "text": "string" }`
-3. `event: done` — `data`: `{ "sessionId", "messageId", "telemetry": { "recall_ms", "rerank_ms", "ttft_ms", "total_ms" }, "suggestedQuestions": ["string"] }`
+3. `event: done` — `data`: `{ "sessionId", "messageId", "telemetry": { "recall_ms", "rerank_ms", "ttft_ms", "total_ms" }, "suggestedQuestions": ["string"], "usedDocIds": ["string"] }`
 4. `event: error` — `data`: `{ "code", "message" }`
 
 `ttft_ms` is measured from request receipt to the first `delta` event.
@@ -133,6 +133,16 @@ Event order:
 question and the final answer; it is always present and is `[]` when generation fails or yields
 nothing usable. Suggestion generation runs before the `done` event is sent, so `total_ms`
 includes it.
+
+`usedDocIds` lists the documents the final answer actually used. After the answer completes, a
+best-effort non-streaming LLM call selects used documents from the retrieved candidates; a
+single-document retrieval short-circuits without that call. Only citations belonging to
+`usedDocIds` are persisted in `message_citation` and shown as source chips (the retrieval log
+still records all candidates). If selection fails or returns unusable output, the top-ranked
+document is used; an explicit `[]` shows no sources. Selection time is included in
+`done.telemetry.total_ms`. The `citations` event itself still carries the full retrieval
+candidate list; the chat client hides candidate chips while streaming and renders only the
+documents allowed by `done.usedDocIds`.
 
 Optional query rewriting: when the application property `app.chat.query-rewrite-enabled` is
 `true`, the question is rewritten by the LLM before retrieval and the rewritten query is used
@@ -150,7 +160,7 @@ Rewrite failure or unusable output falls back to the original question. Default 
 | PUT | `/api/v1/conversations/{sessionId}` | Rename session: body `{ "title": "string" }`; `title` is trimmed, must be non-blank and at most 255 characters (otherwise 400); unknown session -> 404; returns `ApiResponse.ok(null)` |
 
 `ConversationResponse`: `{ "id", "kbId", "title", "createdAt", "updatedAt" }`.
-`MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "feedback", "suggestedQuestions": ["string"], "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (`feedback` is `"UP"`, `"DOWN"` or `null`; `suggestedQuestions` is persisted for assistant messages and is `[]` when none).
+`MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "feedback", "suggestedQuestions": ["string"], "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (`feedback` is `"UP"`, `"DOWN"` or `null`; `suggestedQuestions` is persisted for assistant messages and is `[]` when none; `citations` contains only the documents actually used by the answer).
 
 ### Messages
 

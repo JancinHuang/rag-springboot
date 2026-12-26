@@ -169,6 +169,12 @@ export const useChatStore = defineStore('chat', () => {
             lastSuggestedQuestions.value = payload.suggestedQuestions ?? []
             const assistantId = payload.messageId || localId('assistant')
             lastAssistantMessageId.value = assistantId
+            // Show only documents the final answer actually used; the citations event
+            // carries all retrieval candidates and is filtered by done.usedDocIds.
+            const usedDocIds = new Set(payload.usedDocIds ?? [])
+            const usedCitations = streamingCitations.value.filter((citation) =>
+              usedDocIds.has(citation.docId),
+            )
             messages.value.push({
               id: assistantId,
               sessionId: payload.sessionId ?? sessionId.value ?? '',
@@ -176,7 +182,7 @@ export const useChatStore = defineStore('chat', () => {
               content: streamingContent.value,
               mode,
               createdAt: new Date().toISOString(),
-              citations: streamingCitations.value,
+              citations: usedCitations,
               suggestedQuestions: payload.suggestedQuestions ?? [],
             })
             streamingContent.value = ''
@@ -213,7 +219,7 @@ export const useChatStore = defineStore('chat', () => {
             content: partial,
             mode,
             createdAt: new Date().toISOString(),
-            citations: streamingCitations.value,
+            citations: [],
           })
         }
         streamingContent.value = ''

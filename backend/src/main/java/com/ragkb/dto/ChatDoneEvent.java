@@ -13,15 +13,20 @@ public class ChatDoneEvent {
     private RetrievalTelemetry telemetry;
     /** LLM-suggested follow-up questions (2-3 items, empty when unavailable). */
     private List<String> suggestedQuestions;
+    /** DocIds whose content the final answer actually used (empty when none). */
+    private List<String> usedDocIds;
 
     public ChatDoneEvent(String sessionId, String messageId, RetrievalTelemetry telemetry,
-                         List<String> suggestedQuestions) {
+                         List<String> suggestedQuestions, List<String> usedDocIds) {
         this.sessionId = sessionId;
         this.messageId = messageId;
         this.telemetry = telemetry;
         this.suggestedQuestions = suggestedQuestions == null
                 ? new ArrayList<>()
                 : new ArrayList<>(suggestedQuestions);
+        this.usedDocIds = usedDocIds == null
+                ? new ArrayList<>()
+                : new ArrayList<>(usedDocIds);
     }
 
     public String getSessionId() {
@@ -56,5 +61,15 @@ public class ChatDoneEvent {
         this.suggestedQuestions = suggestedQuestions == null
                 ? new ArrayList<>()
                 : new ArrayList<>(suggestedQuestions);
+    }
+
+    public List<String> getUsedDocIds() {
+        return usedDocIds;
+    }
+
+    public void setUsedDocIds(List<String> usedDocIds) {
+        this.usedDocIds = usedDocIds == null
+                ? new ArrayList<>()
+                : new ArrayList<>(usedDocIds);
     }
 }

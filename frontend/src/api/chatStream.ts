@@ -20,6 +20,8 @@ export interface ChatDonePayload {
   messageId: string
   telemetry: RetrievalTelemetry | null
   suggestedQuestions: string[]
+  /** DocIds the final answer actually used; only these source chips are shown. */
+  usedDocIds: string[]
 }
 
 export interface ChatStreamHandlers {
@@ -147,6 +149,11 @@ export async function chatStream(
           telemetry: p.telemetry ?? null,
           suggestedQuestions: Array.isArray(p.suggestedQuestions)
             ? p.suggestedQuestions.filter(
+                (item): item is string => typeof item === 'string' && item.trim().length > 0,
+              )
+            : [],
+          usedDocIds: Array.isArray(p.usedDocIds)
+            ? p.usedDocIds.filter(
                 (item): item is string => typeof item === 'string' && item.trim().length > 0,
               )
             : [],

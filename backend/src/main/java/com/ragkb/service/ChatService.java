@@ -21,6 +21,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ragkb.chat.CitationSelector;
 import com.ragkb.chat.LlmClient;
 import com.ragkb.chat.LlmException;
 import com.ragkb.chat.LlmMessage;
@@ -69,6 +70,7 @@ public class ChatService {
     private final RetrievalService retrievalService;
     private final RetrievalLogRepository retrievalLogRepository;
     private final LlmClient llmClient;
+    private final CitationSelector citationSelector;
     private final ChatProperties chatProperties;
     private final ThreadPoolTaskExecutor chatExecutor;
 
@@ -78,6 +80,7 @@ public class ChatService {
                        RetrievalService retrievalService,
                        RetrievalLogRepository retrievalLogRepository,
                        LlmClient llmClient,
+                       CitationSelector citationSelector,
                        ChatProperties chatProperties,
                        @Qualifier(AsyncConfig.CHAT_EXECUTOR) ThreadPoolTaskExecutor chatExecutor) {
         this.knowledgeBaseRepository = knowledgeBaseRepository;
@@ -86,6 +89,7 @@ public class ChatService {
         this.retrievalService = retrievalService;
         this.retrievalLogRepository = retrievalLogRepository;
         this.llmClient = llmClient;
+        this.citationSelector = citationSelector;
         this.chatProperties = chatProperties;
         this.chatExecutor = chatExecutor;
     }
@@ -226,10 +230,18 @@ public class ChatService {
                 sendEvent(emitter, "delta", new ChatDeltaEvent(text));
             });
 
-            // Success path: generate follow-up suggestions (best-effort, [] on failure), then
-            // persist the assistant message + citations + suggestions, then retrieval telemetry.
+            // Success path: keep only the documents the answer actually used (best-effort LLM
+            // selection; falls back to the top-ranked document), generate follow-up suggestions
+            // (best-effort, [] on failure), persist the assistant message + used citations +
+            // suggestions, then retrieval telemetry (which still records every candidate).
+            List<ChatCitation> usedCitations = citationSelector.selectUsed(
+                    question, answer.toString(), retrieval.getResults(), citations);
+            List<String> usedDocIds = usedCitations.stream()
+                    .map(ChatCitation::getDocId)
+                    .distinct()
+                    .toList();
             List<String> suggestedQuestions = generateSuggestedQuestions(question, answer.toString());
-            persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
+            persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, usedCitations,
                     suggestedQuestions);
             long totalMs = elapsedMs(startNanos);
             long ttftMs = firstDeltaNanos[0] < 0 ? 0L
@@ -243,7 +255,8 @@ public class ChatService {
             }
             RetrievalTelemetry chatTelemetry = new RetrievalTelemetry(recallMs, rerankMs, ttftMs, totalMs);
             sendEvent(emitter, "done",
-                    new ChatDoneEvent(sessionId, assistantMessageId, chatTelemetry, suggestedQuestions));
+                    new ChatDoneEvent(sessionId, assistantMessageId, chatTelemetry,
+                            suggestedQuestions, usedDocIds));
             completeQuietly(emitter);
             log.info("Chat stream done: sessionId={}, messageId={}, mode={}, deltasChars={}, telemetry={}/{}/{}/{}",
                     sessionId, assistantMessageId, mode, answer.length(),
@@ -252,24 +265,24 @@ public class ChatService {
         } catch (ClientDisconnectedException ex) {
             log.info("Chat client disconnected: sessionId={}", sessionId);
             if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
-                        Collections.emptyList());
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode,
+                        Collections.emptyList(), Collections.emptyList());
             }
             completeQuietly(emitter);
         } catch (LlmException ex) {
             log.warn("Chat stream failed: sessionId={}, code={}, message={}",
                     sessionId, ex.getCode(), ex.getMessage());
             if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
-                        Collections.emptyList());
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode,
+                        Collections.emptyList(), Collections.emptyList());
             }
             sendErrorQuietly(emitter, ex.getCode(), ex.getMessage());
             completeQuietly(emitter);
         } catch (Exception ex) {
             log.error("Chat stream error: sessionId={}: {}", sessionId, describe(ex));
             if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode, citations,
-                        Collections.emptyList());
+                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode,
+                        Collections.emptyList(), Collections.emptyList());
             }
             sendErrorQuietly(emitter, 500, describe(ex));
             completeQuietly(emitter);

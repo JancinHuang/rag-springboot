@@ -23,7 +23,7 @@
 - 知识库选择（会话开始后锁定）、SSE 流式回答、停止生成、Enter 发送 / Shift+Enter 换行
 - 欢迎页按当前知识库展示管理端配置的示例问题（未配置则不显示），点击填入输入框
 - 会话历史：搜索、重命名、删除、按时间显示、侧边栏折叠
-- 参考来源按文档聚合（每份 PDF 一个来源标签），点击弹窗直接查看原始 PDF / 下载原文，支持多文档分别引用
+- 参考来源按文档聚合（每份 PDF 一个来源标签），仅展示回答实际使用到的文档（回答完成后由 LLM 做一次引用核对，失败回退排名第一的文档），点击弹窗直接查看原始 PDF / 下载原文，支持多文档分别引用
 - 回答反馈（👍/👎，刷新后从消息接口恢复；管理端「回答反馈」页可查看问题/回答详情并跳转会话复盘）、推荐追问（`done` 事件下发并落库，可点击直接追问）、检索过程折叠面板
 - Markdown 渲染（markdown-it，禁用原始 HTML，自动隐藏正文行内 `[n]` 编号）
 - 浅色/深色主题、响应式布局
@@ -41,7 +41,7 @@
 - [`docs/api-contract.md`](docs/api-contract.md)：全部 REST/SSE 接口契约
 - [`docs/db-schema.sql`](docs/db-schema.sql)：MySQL 与 PostgreSQL 建表脚本
 - [`docs/eval-spec.md`](docs/eval-spec.md)：检索评测配置与指标定义
-- [`docs/testing.md`](docs/testing.md)：测试策略、32 个后端单元测试、接口/UI 冒烟与评测结果记录
+- [`docs/testing.md`](docs/testing.md)：测试策略、39 个后端单元测试、接口/UI 冒烟与评测结果记录
 - [`docs/migrations/`](docs/migrations/)：已有数据库的增量迁移脚本
 
 ## 目录结构
@@ -132,7 +132,7 @@ npm run dev
 
 - `app.chat.sse-timeout-ms`（默认 120000）、`app.chat.history-messages`（默认 6）
 - `app.chat.query-rewrite-enabled`（默认 `false`）：开启后检索前用 LLM 改写问题；失败自动回退原问题；原始问题仍用于回答提示词、标题、消息与检索日志
-- `app.llm.*`、`app.embedding.*`、`app.reranker.*`：超时与模型参数
+- `app.llm.*`（超时、重试 `max-retries`/`retry-backoff-ms`、温度）、`app.embedding.*`、`app.reranker.*`：超时与模型参数
 - `app.rrf.k`（默认 60）、`app.bm25.index-path`、`app.storage.root`
 
 ## 测试与评测
@@ -142,6 +142,8 @@ npm run dev
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/start-demo.ps1
 ```
+
+Windows 下也可以直接双击项目根目录的 `start-demo.bat`（内部调用同一脚本，启动成功后自动打开管理端页面；前提是 MySQL/PostgreSQL 服务已启动、`.env` 已配置）。
 
 ```powershell
 # 后端单元测试（JUnit 5 + Mockito）
@@ -169,6 +171,6 @@ python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp3
 
 - 未实现登录鉴权与用户角色，管理端接口默认仅用于本地演示。
 - PDF 原文接口支持单段 HTTP Range 请求（`206 Partial Content` / `Content-Range` / `416`），浏览器内嵌预览可按需分段加载；整本 PDF 仍会完整下载到浏览器用于预览，超大 PDF 的分段渲染未优化；DOCX 暂不支持在线预览，仅支持下载。
-- 推荐追问在回答完成时同步生成（会纳入 `done.telemetry.total_ms`），生成失败降级为空数组；结果随 assistant 消息落库（`chat_message.suggested_questions`），历史会话也会显示。检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
+- 推荐追问在回答完成时同步生成（会纳入 `done.telemetry.total_ms`），生成失败降级为空数组；结果随 assistant 消息落库（`chat_message.suggested_questions`），历史会话也会显示。参考来源只保存/展示回答实际使用的文档（引用核对同样为辅助 LLM 调用、计入 `total_ms`；失败回退排名第一的文档，核对输出为空则不显示来源；检索日志仍记录全部检索候选）。检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
 - 反馈提交后可通过消息接口返回的 `feedback` 字段恢复高亮；不支持取消反馈（可重复提交覆盖为另一值）。
 - Embedding（Ollama）与 Reranker 为本地外部服务，演示前请通过 `/api/v1/health` 确认可达。

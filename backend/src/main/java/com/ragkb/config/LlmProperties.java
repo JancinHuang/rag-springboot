@@ -11,6 +11,8 @@ public class LlmProperties {
     private int connectTimeoutMs = 5000;
     private int responseTimeoutMs = 30000;
     private int streamTimeoutMs = 120000;
+    private int maxRetries = 2;
+    private int retryBackoffMs = 500;
     private double temperature = 0.3;
 
     public int getConnectTimeoutMs() {
@@ -35,6 +37,22 @@ public class LlmProperties {
 
     public void setStreamTimeoutMs(int streamTimeoutMs) {
         this.streamTimeoutMs = streamTimeoutMs;
+    }
+
+    public int getMaxRetries() {
+        return maxRetries;
+    }
+
+    public void setMaxRetries(int maxRetries) {
+        this.maxRetries = Math.max(0, maxRetries);
+    }
+
+    public int getRetryBackoffMs() {
+        return retryBackoffMs;
+    }
+
+    public void setRetryBackoffMs(int retryBackoffMs) {
+        this.retryBackoffMs = Math.max(0, retryBackoffMs);
     }
 
     public double getTemperature() {

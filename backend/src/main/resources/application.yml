@@ -71,6 +71,10 @@ app:
     connect-timeout-ms: 5000
     response-timeout-ms: 30000
     stream-timeout-ms: 120000
+    # Transient IO failures (e.g. Connection reset on a stale keep-alive socket) are retried
+    # with exponential backoff before any content has been emitted to the client.
+    max-retries: 2
+    retry-backoff-ms: 500
     temperature: 0.3
   embedding:
     # Embedding client settings (application properties, not env vars).

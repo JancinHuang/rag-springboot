@@ -30,6 +30,11 @@ import com.ragkb.config.LlmProperties;
  * OpenAI-compatible streaming chat client:
  * POST {LLM_BASE_URL}/chat/completions with stream=true and enable_thinking=false.
  * Emits choices[0].delta.content fragments to the callback.
+ *
+ * Transient IO failures (typically "Connection reset" when a pooled keep-alive socket was
+ * closed by the upstream gateway) are retried up to app.llm.max-retries times with
+ * exponential backoff. A streaming retry only happens while no content fragment has been
+ * emitted yet, so the client never sees duplicated answer text.
  */
 @Component
 public class LlmClient {
@@ -87,58 +92,81 @@ public class LlmClient {
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
 
-        HttpResponse<InputStream> response;
-        try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        } catch (HttpTimeoutException ex) {
-            throw new LlmException(504, "LLM request timed out: " + describe(ex), ex);
-        } catch (IOException ex) {
-            throw new LlmException(502, "LLM request IO error: " + describe(ex), ex);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new LlmException(500, "LLM request interrupted", ex);
-        }
-
-        int status = response.statusCode();
-        if (status < 200 || status >= 300) {
-            String errorBody;
-            try (InputStream in = response.body()) {
-                errorBody = abbreviate(new String(in.readNBytes(2048), StandardCharsets.UTF_8));
-            } catch (IOException ignored) {
-                errorBody = "";
+        int maxAttempts = Math.max(1, properties.getMaxRetries() + 1);
+        LlmException lastFailure = null;
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            boolean[] anyDelta = {false};
+            boolean streamStarted = false;
+            try {
+                HttpResponse<InputStream> response =
+                        httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                int status = response.statusCode();
+                if (status < 200 || status >= 300) {
+                    String errorBody = readBodyQuietly(response.body());
+                    LlmException failure = new LlmException(status,
+                            "LLM request failed: status=" + status + ", body=" + abbreviate(errorBody));
+                    if (isRetryableStatus(status) && attempt < maxAttempts - 1) {
+                        lastFailure = failure;
+                        log.warn("LLM request failed with retryable status {} (attempt {}/{}); retrying",
+                                status, attempt + 1, maxAttempts);
+                        sleepBeforeRetry(attempt);
+                        continue;
+                    }
+                    throw failure;
+                }
+                streamStarted = true;
+                long startNanos = System.nanoTime();
+                try (InputStream in = response.body();
+                     BufferedReader reader = new BufferedReader(
+                             new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (Duration.ofNanos(System.nanoTime() - startNanos).toMillis()
+                                > properties.getStreamTimeoutMs()) {
+                            throw new LlmException(504, "LLM stream timed out");
+                        }
+                        String trimmed = line.trim();
+                        if (trimmed.isEmpty() || trimmed.startsWith(":")) {
+                            continue;
+                        }
+                        if (!trimmed.startsWith("data:")) {
+                            continue;
+                        }
+                        String payload = trimmed.substring(5).trim();
+                        if (payload.isEmpty()) {
+                            continue;
+                        }
+                        if ("[DONE]".equals(payload)) {
+                            break;
+                        }
+                        handleChunk(payload, text -> {
+                            anyDelta[0] = true;
+                            onDelta.accept(text);
+                        });
+                    }
+                }
+                return;
+            } catch (HttpTimeoutException ex) {
+                throw new LlmException(504, "LLM request timed out: " + describe(ex), ex);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new LlmException(500, "LLM request interrupted", ex);
+            } catch (IOException ex) {
+                lastFailure = new LlmException(502,
+                        (streamStarted ? "LLM stream IO error: " : "LLM request IO error: ")
+                                + describe(ex), ex);
+                if (!anyDelta[0] && attempt < maxAttempts - 1) {
+                    log.warn("LLM {} IO error (attempt {}/{}): {}; retrying",
+                            streamStarted ? "stream" : "request", attempt + 1, maxAttempts, describe(ex));
+                    sleepBeforeRetry(attempt);
+                    continue;
+                }
+                throw lastFailure;
+            } catch (LlmException ex) {
+                throw ex;
             }
-            throw new LlmException(status, "LLM request failed: status=" + status + ", body=" + errorBody);
         }
-
-        long startNanos = System.nanoTime();
-        try (InputStream in = response.body();
-             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (Duration.ofNanos(System.nanoTime() - startNanos).toMillis() > properties.getStreamTimeoutMs()) {
-                    throw new LlmException(504, "LLM stream timed out");
-                }
-                String trimmed = line.trim();
-                if (trimmed.isEmpty() || trimmed.startsWith(":")) {
-                    continue;
-                }
-                if (!trimmed.startsWith("data:")) {
-                    continue;
-                }
-                String payload = trimmed.substring(5).trim();
-                if (payload.isEmpty()) {
-                    continue;
-                }
-                if ("[DONE]".equals(payload)) {
-                    break;
-                }
-                handleChunk(payload, onDelta);
-            }
-        } catch (LlmException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw new LlmException(502, "LLM stream IO error: " + describe(ex), ex);
-        }
+        throw lastFailure != null ? lastFailure : new LlmException(502, "LLM request failed");
     }
 
     /**
@@ -161,36 +189,86 @@ public class LlmClient {
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
 
-        HttpResponse<String> response;
+        int maxAttempts = Math.max(1, properties.getMaxRetries() + 1);
+        LlmException lastFailure = null;
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            try {
+                HttpResponse<String> response = httpClient.send(request,
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                int status = response.statusCode();
+                String responseBody = response.body() == null ? "" : response.body();
+                if (status < 200 || status >= 300) {
+                    LlmException failure = new LlmException(status, "LLM request failed: status=" + status
+                            + ", body=" + abbreviate(responseBody));
+                    if (isRetryableStatus(status) && attempt < maxAttempts - 1) {
+                        lastFailure = failure;
+                        log.warn("LLM request failed with retryable status {} (attempt {}/{}); retrying",
+                                status, attempt + 1, maxAttempts);
+                        sleepBeforeRetry(attempt);
+                        continue;
+                    }
+                    throw failure;
+                }
+                JsonNode root;
+                try {
+                    root = objectMapper.readTree(responseBody);
+                } catch (Exception ex) {
+                    throw new LlmException(502, "LLM response is not valid JSON: "
+                            + abbreviate(responseBody), ex);
+                }
+                JsonNode error = root.path("error");
+                if (error.isObject()) {
+                    throw new LlmException(502, "LLM response error: " + abbreviate(error.toString()));
+                }
+                JsonNode contentNode = root.path("choices").path(0).path("message").path("content");
+                return contentNode.isTextual() ? contentNode.asText() : "";
+            } catch (HttpTimeoutException ex) {
+                throw new LlmException(504, "LLM request timed out: " + describe(ex), ex);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new LlmException(500, "LLM request interrupted", ex);
+            } catch (IOException ex) {
+                lastFailure = new LlmException(502, "LLM request IO error: " + describe(ex), ex);
+                if (attempt < maxAttempts - 1) {
+                    log.warn("LLM request IO error (attempt {}/{}): {}; retrying",
+                            attempt + 1, maxAttempts, describe(ex));
+                    sleepBeforeRetry(attempt);
+                    continue;
+                }
+                throw lastFailure;
+            }
+        }
+        throw lastFailure != null ? lastFailure : new LlmException(502, "LLM request failed");
+    }
+
+    /** Retries only transient upstream statuses; 4xx client/auth errors fail immediately. */
+    private boolean isRetryableStatus(int status) {
+        return status == 429 || status >= 500;
+    }
+
+    /** Exponential backoff; interruption aborts the retry loop. */
+    private void sleepBeforeRetry(int attempt) {
+        long delay = properties.getRetryBackoffMs() * (1L << attempt);
+        if (delay <= 0) {
+            return;
+        }
         try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (HttpTimeoutException ex) {
-            throw new LlmException(504, "LLM request timed out: " + describe(ex), ex);
-        } catch (IOException ex) {
-            throw new LlmException(502, "LLM request IO error: " + describe(ex), ex);
+            Thread.sleep(delay);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new LlmException(500, "LLM request interrupted", ex);
+            throw new LlmException(500, "LLM retry backoff interrupted", ex);
         }
+    }
 
-        int status = response.statusCode();
-        String responseBody = response.body() == null ? "" : response.body();
-        if (status < 200 || status >= 300) {
-            throw new LlmException(status, "LLM request failed: status=" + status
-                    + ", body=" + abbreviate(responseBody));
+    private String readBodyQuietly(InputStream in) {
+        if (in == null) {
+            return "";
         }
-        JsonNode root;
-        try {
-            root = objectMapper.readTree(responseBody);
-        } catch (Exception ex) {
-            throw new LlmException(502, "LLM response is not valid JSON: " + abbreviate(responseBody), ex);
+        try (InputStream body = in) {
+            return new String(body.readNBytes(2048), StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            return "";
         }
-        JsonNode error = root.path("error");
-        if (error.isObject()) {
-            throw new LlmException(502, "LLM response error: " + abbreviate(error.toString()));
-        }
-        JsonNode contentNode = root.path("choices").path(0).path("message").path("content");
-        return contentNode.isTextual() ? contentNode.asText() : "";
     }
 
     private void handleChunk(String payload, Consumer<String> onDelta) {

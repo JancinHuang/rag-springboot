@@ -24,7 +24,7 @@ cd backend
 mvn test
 ```
 
-最近一次结果：**9 个测试类、32 个用例，0 failures / 0 errors**。
+最近一次结果：**11 个测试类、39 个用例，0 failures / 0 errors**。
 
 | 测试类 | 用例数 | 覆盖点 |
 |---|---|---|
@@ -37,6 +37,8 @@ mvn test
 | `SampleQuestionServiceTest` | 5 | 示例问题 trim/默认排序、空/超长/非法 KB/非法排序校验、更新保留字段、404、按 KB 列表校验 |
 | `FeedbackServiceTest` | 3 | 反馈审核分页/rating 筛选校验与参数归一化 |
 | `AuditLogServiceTest` | 4 | 审计快照序列化写入、数据库异常吞掉不破坏业务、分页与 bizType/operation 筛选校验 |
+| `CitationSelectorTest` | 4 | 单文档直通、多文档按 LLM 选择过滤、显式空选不展示来源、LLM 失败回退排名第一文档 |
+| `LlmClientRetryTest` | 3 | 流式/非流式请求首次连接被重置后自动重试成功；重试耗尽返回 502 |
 
 ## 3. 接口验证（curl / Python urllib）
 
@@ -52,7 +54,7 @@ mvn test
 | `POST /api/v1/messages/{id}/feedback` | UP/DOWN 覆盖写入；非法 rating/缺失 → 400；未知消息 → 404；`GET messages` 返回 `feedback` 用于前端恢复 | 通过 |
 | `GET /api/v1/feedback` | 列表含知识库、会话、用户问题、回答全文、模式、rating、时间；`rating=UP/DOWN` 过滤；非法 rating → 400 | 通过 |
 | `GET /api/v1/audit-logs` | 知识库新增/修改/删除、示例问题新增/修改/删除产生 6 条记录（含 before/after 快照）；`bizType`/`operation` 组合过滤；非法过滤值 → 400 | 通过 |
-| `POST /api/v1/chat/stream` | SSE 顺序 `citations → delta* → done`；`done` 含 `suggestedQuestions`；推荐追问与 assistant 消息落库；历史消息接口返回 `suggestedQuestions`；prompt 不再要求行内 `[n]` 编号 | 通过 |
+| `POST /api/v1/chat/stream` | SSE 顺序 `citations → delta* → done`；`done` 含 `suggestedQuestions` 与 `usedDocIds`；引用核对仅把回答实际使用的文档写入 `message_citation`；推荐追问与 assistant 消息落库；历史消息接口返回 `suggestedQuestions`；prompt 不再要求行内 `[n]` 编号 | 通过 |
 | `sample-questions` CRUD | 创建 trim/默认 sortOrder；按 KB 排序列表；更新/删除；空问题 400；超长 400；未知 KB 404；非法排序 400 | 通过 |
 | 问题重写（`app.chat.query-rewrite-enabled=true`） | 改写成功时日志记录 original → rewritten，聊天 citations 与用改写 query 检索结果一致；LLM 超时时自动回退原问题，检索仍继续 | 通过 |
 
@@ -93,7 +95,7 @@ node e2e/smoke.mjs   # headless Chrome 访问各页面检查关键元素与运�
 | 示例问题 | 管理端 CRUD/筛选/排序；对话端欢迎页按 KB 加载、未配置不显示、点击填入输入框 |
 | 回答反馈 | 对话端点赞/点踩高亮与刷新恢复；管理端反馈列表、好评/差评筛选、详情弹窗 Markdown 回答、查看会话；Dashboard 好评率 |
 | 审计日志 | 管理端业务类型/操作类型筛选（知识库+修改 → 1 条）、详情字段级 diff（id 未变更不高亮，name/description 高亮）、原始快照 JSON |
-| 对话端 | SSE 流式、停止生成、Enter/Shift+Enter、自动滚动策略、复制、推荐追问点击发送并能落库回显、参考来源按 PDF 聚合、PDF 原文预览（Range）、多文档分别引用、行内 `[n]` 编号清理、Markdown 渲染（代码块内 `arr[1]` 保留）、深色模式 |
+| 对话端 | SSE 流式、停止生成、Enter/Shift+Enter、自动滚动策略、复制、推荐追问点击发送并能落库回显、参考来源按 PDF 聚合并仅展示回答实际使用的文档、PDF 原文预览（Range）、多文档分别引用、行内 `[n]` 编号清理、Markdown 渲染（代码块内 `arr[1]` 保留）、深色模式 |
 
 ## 6. 检索评测
 
@@ -120,5 +122,5 @@ python eval/run_eval.py --kb-id e216f7d7-ff0a-4c84-85ca-2c21324537e5 --dataset e
 
 - 前端没有组件单元测试，UI 依赖 `e2e/smoke.mjs` 与人工/CDP 验收；
 - 未做并发/压力测试与安全渗透测试（项目为本地演示，未启用登录鉴权）；
-- LLM 上游偶发网络抖动（`Connection reset`）时，对话会通过 SSE `error` 事件提示，属于外部依赖问题，评测的检索接口不受影响；
+- LLM 上游偶发网络抖动（如 `Connection reset`）由 `LlmClient` 自动重试（默认 `app.llm.max-retries=2`、指数退避 500 ms，流式仅在尚未输出任何 `delta` 时重试）；重试耗尽后才通过 SSE `error` 事件提示，属于外部依赖问题，评测的检索接口不受影响；
 - 测试数据已清空：仅保留 `Slice6 Eval KB`（ESP32 PDF），新增测试时请使用独立知识库并在结束后清理。

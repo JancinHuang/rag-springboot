@@ -58,6 +58,25 @@ public final class PromptBuilder {
         return "用户问题：" + (question == null ? "" : question);
     }
 
+    /**
+     * System prompt for selecting which candidate documents the final answer actually used.
+     * The selection only controls which source chips the UI shows; retrieval logs keep all results.
+     */
+    public static String usedDocumentsSystemPrompt() {
+        return "你是引用核对助手，只负责判断助手的回答实际使用了哪些参考文档，不要回答问题。"
+                + "只有当回答内容直接使用了某份参考文档中的信息时才选中该文档；仅出现在候选列表、"
+                + "未被回答使用，或只提供通用背景的文档不要选中。"
+                + "只输出一个 JSON 整数数组，例如 [1] 或 [1,3]；没有使用任何文档时输出 []，"
+                + "不要输出解释、Markdown 或任何其他文字。";
+    }
+
+    public static String usedDocumentsUserPrompt(String question, String answer, String candidateDocuments) {
+        return "用户问题：\n" + (question == null ? "" : question)
+                + "\n\n助手回答：\n" + (answer == null ? "" : answer)
+                + "\n\n候选参考文档：\n" + (candidateDocuments == null ? "" : candidateDocuments)
+                + "\n请输出回答实际使用到的文档编号数组。";
+    }
+
     /** System prompt for generating suggested follow-up questions after an answer. */
     public static String suggestedQuestionsSystemPrompt() {
         return "你是知识库问答助手。请根据用户的问题和回答内容，提出 2 到 3 个用户接下来可能继续追问的问题。"
