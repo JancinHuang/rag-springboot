@@ -181,6 +181,18 @@ Rewrite failure or unusable output falls back to the original question. Default 
 |---|---|---|
 | GET | `/api/v1/dashboard/overview` | Aggregated admin dashboard metrics: knowledge bases, documents (total/ready/processing/failed), conversations, messages, assistant messages, feedback UP/DOWN counts, retrieval logs (total and chat), average `recallMs`/`rerankMs`/`ttftMs`/`totalMs`, P95 `totalMs`, retrieval `modeDistribution`, 7-day `dailyTrend` (`date`, `messages`, `retrievals`), and `recentConversations` (top 5). Returns `ApiResponse<DashboardOverviewResponse>` |
 
+### Sample questions
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/sample-questions` | Admin list of configured welcome-screen example questions; optional `kbId` filter; ordered by KB name, `sortOrder` ASC, `createdAt` ASC; unknown `kbId` -> 404; returns `ApiResponse<List<SampleQuestionResponse>>` |
+| GET | `/api/v1/knowledge-bases/{kbId}/sample-questions` | Chat welcome screen: example questions configured for one KB (`sortOrder` ASC, `createdAt` ASC); unknown KB -> 404; returns `ApiResponse<List<SampleQuestionResponse>>` |
+| POST | `/api/v1/sample-questions` | Create example question: body `{ "kbId", "question", "sortOrder"? }`; `question` trimmed non-blank and at most 500 characters (otherwise 400); `sortOrder` 0-9999 (default 0); unknown KB -> 404; returns `ApiResponse<SampleQuestionResponse>` |
+| PUT | `/api/v1/sample-questions/{id}` | Update example question: body fields optional (null keeps existing value); same validation as create; unknown question id or KB -> 404; returns `ApiResponse<SampleQuestionResponse>` |
+| DELETE | `/api/v1/sample-questions/{id}` | Delete example question; unknown id -> 404; returns `ApiResponse.ok(null)` |
+
+`SampleQuestionResponse`: `{ "id", "kbId", "kbName", "question", "sortOrder", "createdAt", "updatedAt" }`.
+
 ## Telemetry fields (required everywhere retrieval is logged)
 
 `recall_ms` (vector + BM25 recall + RRF fusion), `rerank_ms` (Cross-encoder), `ttft_ms` (streaming answer only), `total_ms` (whole request).

@@ -24,11 +24,12 @@ import { useRoute, useRouter } from 'vue-router'
 
 import type { FeedbackRating } from '@/api/message'
 import * as messageApi from '@/api/message'
+import * as sampleQuestionApi from '@/api/sampleQuestion'
 import CitationList from '@/components/CitationList.vue'
 import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage } from '@/stores/kb'
-import type { MessageResponse, RetrievalMode } from '@/types/api'
+import type { MessageResponse, RetrievalMode, SampleQuestionResponse } from '@/types/api'
 import { documentName } from '@/utils/citationMeta'
 import { groupCitationsByDocument } from '@/utils/citations'
 import { formatDateTime, formatTime } from '@/utils/datetime'
@@ -152,6 +153,39 @@ async function copyMessage(message: MessageResponse): Promise<void> {
 function handleStop(): void {
   chatStore.stopStreaming()
   focusInput()
+}
+
+// Configurable example questions for the selected KB (admin-managed; empty -> nothing shown).
+const sampleQuestions = ref<SampleQuestionResponse[]>([])
+
+watch(
+  () => chatStore.selectedKbId,
+  async (kbId) => {
+    if (!kbId) {
+      sampleQuestions.value = []
+      return
+    }
+    const requested = kbId
+    try {
+      const list = await sampleQuestionApi.listForKb(requested)
+      if (chatStore.selectedKbId === requested) {
+        sampleQuestions.value = list
+      }
+    } catch {
+      if (chatStore.selectedKbId === requested) {
+        sampleQuestions.value = []
+      }
+    }
+  },
+  { immediate: true },
+)
+
+function fillExample(question: string): void {
+  if (chatStore.streaming) {
+    return
+  }
+  input.value = question
+  void nextTick(focusInput)
 }
 
 /** Suggested follow-up questions for a message: live store value for the latest answer, persisted otherwise. */
@@ -284,6 +318,21 @@ watch(
               <ArrowRightIcon />
               可点击推荐追问继续深入
             </span>
+          </div>
+          <div v-if="sampleQuestions.length" class="chat-examples">
+            <span class="chat-examples__label">试试这些问题</span>
+            <div class="chat-examples__chips">
+              <button
+                v-for="item in sampleQuestions"
+                :key="item.id"
+                type="button"
+                class="chat-example"
+                @click="fillExample(item.question)"
+              >
+                <ArrowRightIcon class="chat-example__icon" />
+                <span class="chat-example__text">{{ item.question }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -601,6 +650,76 @@ watch(
 .chat-empty__hint svg {
   color: var(--td-brand-color);
   font-size: 14px;
+}
+
+.chat-examples {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.chat-examples__label {
+  color: var(--td-text-color-placeholder);
+  font-size: 12px;
+}
+
+.chat-examples__chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.chat-example {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 10px;
+  background-color: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.chat-example__icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--td-brand-color);
+  font-size: 13px;
+  transition: transform 0.15s ease;
+}
+
+.chat-example:hover {
+  border-color: var(--td-brand-color);
+  background-color: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgb(0 82 217 / 10%);
+}
+
+.chat-example:hover .chat-example__icon {
+  transform: translateX(2px);
+}
+
+.chat-example:focus-visible {
+  outline: 2px solid var(--td-brand-color);
+  outline-offset: 1px;
 }
 
 .chat-messages__loading {

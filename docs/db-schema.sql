@@ -90,6 +90,19 @@ CREATE TABLE IF NOT EXISTS message_citation (
     CONSTRAINT fk_citation_message FOREIGN KEY (message_id) REFERENCES chat_message (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Configurable example questions shown on the chat welcome screen for a knowledge base.
+CREATE TABLE IF NOT EXISTS sample_question (
+    id            CHAR(36)     NOT NULL,
+    kb_id         CHAR(36)     NOT NULL,
+    question      VARCHAR(500) NOT NULL,
+    sort_order    INT          NOT NULL DEFAULT 0,
+    created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_sample_question_kb (kb_id, sort_order, created_at),
+    CONSTRAINT fk_sample_question_kb FOREIGN KEY (kb_id) REFERENCES knowledge_base (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- Per-request telemetry, one row per retrieval/answer call.
 CREATE TABLE IF NOT EXISTS retrieval_log (
     id            BIGINT       NOT NULL AUTO_INCREMENT,

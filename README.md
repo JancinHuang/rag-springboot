@@ -13,11 +13,13 @@
 | 文档管理 | `/admin/knowledge-bases/:kbId/documents` | 拖拽上传、解析/分块/向量化状态轮询、文件名搜索 + 状态筛选、分块查看、删除 |
 | 检索日志 | `/admin/retrieval-logs` | `retrieval_log` 分页查询（模式/知识库/关键词筛选）、阶段耗时、命中结果详情、跳转会话 |
 | 检索调试 | `/admin/retrieval` | 四种检索模式调试、telemetry 展示、content 预览与全文 Tooltip |
+| 示例问题 | `/admin/sample-questions` | 按知识库配置对话端欢迎页示例问题（新增/编辑/删除、排序、知识库筛选） |
 | 系统设置 | `/admin/settings` | 当前进程配置只读视图（架构、检索管线与开关、对话配置、模型服务、存储与数据源状态；不展示密钥） |
 
 ### 对话端（`/chat/*`）
 
 - 知识库选择（会话开始后锁定）、SSE 流式回答、停止生成、Enter 发送 / Shift+Enter 换行
+- 欢迎页按当前知识库展示管理端配置的示例问题（未配置则不显示），点击填入输入框
 - 会话历史：搜索、重命名、删除、按时间显示、侧边栏折叠
 - 参考来源按文档聚合（每份 PDF 一个来源标签），点击弹窗直接查看原始 PDF / 下载原文，支持多文档分别引用
 - 回答反馈（👍/👎，刷新后从消息接口恢复）、推荐追问（`done` 事件下发，可点击直接追问）、检索过程折叠面板
@@ -79,6 +81,7 @@ Copy-Item .env.example .env
 ALTER TABLE chat_message ADD COLUMN feedback VARCHAR(8) DEFAULT NULL AFTER mode;
 -- docs/migrations/002_add_chat_message_suggested_questions.sql
 ALTER TABLE chat_message ADD COLUMN suggested_questions TEXT DEFAULT NULL AFTER feedback;
+-- docs/migrations/003_add_sample_question.sql（新建 sample_question 表，见文件内容）
 ```
 
 ### 4. 启动依赖服务

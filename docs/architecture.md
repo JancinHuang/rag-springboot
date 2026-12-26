@@ -157,6 +157,11 @@ flowchart LR
   PostgreSQL both `UP`), so eval scripts stay compatible. Additional fields report LLM
   `configured`, local embedding (`ollama`) and reranker TCP reachability (`UP`/`DOWN`/`SKIPPED`/
   `CONFIGURED`) plus a `warnings` list (URLs sanitized).
+- **Sample questions** (`/api/v1/sample-questions`, `/api/v1/knowledge-bases/{kbId}/sample-questions`):
+  per-KB welcome-screen example questions stored in MySQL `sample_question` (FK `kb_id` cascades on
+  KB delete), ordered by `sort_order`; the admin page manages CRUD, the chat welcome screen loads
+  only the selected KB's questions and shows nothing when none are configured. Existing databases
+  need `docs/migrations/003_add_sample_question.sql`.
 
 ## 3. Cross-database delete order and idempotency
 

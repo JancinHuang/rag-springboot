@@ -274,3 +274,20 @@ export interface DashboardOverviewResponse {
   dailyTrend: DashboardDailyCount[]
   recentConversations: DashboardRecentConversation[]
 }
+
+/** Configured chat welcome-screen example question (per knowledge base). */
+export interface SampleQuestionResponse {
+  id: string
+  kbId: string
+  kbName: string | null
+  question: string
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SampleQuestionRequest {
+  kbId?: string
+  question?: string
+  sortOrder?: number
+}

@@ -4,6 +4,7 @@ import {
   ChatIcon,
   DashboardIcon,
   HistoryIcon,
+  LightbulbIcon,
   MenuFoldIcon,
   MenuUnfoldIcon,
   MoonIcon,
@@ -28,6 +29,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/admin/knowledge-bases', label: '知识库', icon: BookOpenIcon },
   { path: '/admin/retrieval-logs', label: '检索日志', icon: HistoryIcon },
   { path: '/admin/retrieval', label: '检索调试', icon: SearchIcon },
+  { path: '/admin/sample-questions', label: '示例问题', icon: LightbulbIcon },
   { path: '/admin/settings', label: '系统设置', icon: SettingIcon },
 ]
 
