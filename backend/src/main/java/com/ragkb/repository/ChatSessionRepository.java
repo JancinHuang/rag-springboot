@@ -35,6 +35,13 @@ public class ChatSessionRepository {
         return rows.stream().findFirst();
     }
 
+    public Optional<String> findTitleById(String id) {
+        List<String> rows = mysqlJdbcTemplate.query(
+                "SELECT title FROM chat_session WHERE id = ?",
+                (rs, rowNum) -> rs.getString("title"), id);
+        return rows.stream().findFirst();
+    }
+
     public int insert(String id, String kbId, String title) {
         return mysqlJdbcTemplate.update(
                 "INSERT INTO chat_session (id, kb_id, title) VALUES (?, ?, ?)",

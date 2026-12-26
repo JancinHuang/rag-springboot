@@ -1,6 +1,8 @@
 package com.ragkb.service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -22,11 +24,14 @@ public class SampleQuestionService {
 
     private final SampleQuestionRepository sampleQuestionRepository;
     private final KnowledgeBaseRepository knowledgeBaseRepository;
+    private final AuditLogService auditLogService;
 
     public SampleQuestionService(SampleQuestionRepository sampleQuestionRepository,
-                                 KnowledgeBaseRepository knowledgeBaseRepository) {
+                                 KnowledgeBaseRepository knowledgeBaseRepository,
+                                 AuditLogService auditLogService) {
         this.sampleQuestionRepository = sampleQuestionRepository;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
+        this.auditLogService = auditLogService;
     }
 
     public List<SampleQuestionResponse> list(String kbId) {
@@ -60,8 +65,10 @@ public class SampleQuestionService {
         int sortOrder = normalizeSortOrder(request.getSortOrder() == null ? 0 : request.getSortOrder());
         String id = UUID.randomUUID().toString();
         sampleQuestionRepository.insert(id, kbId, question, sortOrder);
-        return sampleQuestionRepository.findById(id)
+        SampleQuestionResponse created = sampleQuestionRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Sample question not found: " + id));
+        auditLogService.record("SAMPLE_QUESTION", id, question, "CREATE", null, snapshot(created));
+        return created;
     }
 
     public SampleQuestionResponse update(String id, SampleQuestionRequest request) {
@@ -86,15 +93,28 @@ public class SampleQuestionService {
                 ? existing.getSortOrder()
                 : normalizeSortOrder(request.getSortOrder());
         sampleQuestionRepository.update(id, kbId, question, sortOrder);
-        return sampleQuestionRepository.findById(id)
+        SampleQuestionResponse updated = sampleQuestionRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Sample question not found: " + id));
+        auditLogService.record("SAMPLE_QUESTION", id, question, "UPDATE",
+                snapshot(existing), snapshot(updated));
+        return updated;
     }
 
     public void delete(String id) {
-        if (sampleQuestionRepository.findById(id).isEmpty()) {
-            throw new NotFoundException("Sample question not found: " + id);
-        }
+        SampleQuestionResponse existing = sampleQuestionRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Sample question not found: " + id));
         sampleQuestionRepository.deleteById(id);
+        auditLogService.record("SAMPLE_QUESTION", id, existing.getQuestion(), "DELETE",
+                snapshot(existing), null);
+    }
+
+    private Map<String, Object> snapshot(SampleQuestionResponse item) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", item.getId());
+        map.put("kbId", item.getKbId());
+        map.put("question", item.getQuestion());
+        map.put("sortOrder", item.getSortOrder());
+        return map;
     }
 
     private void requireKnowledgeBase(String kbId) {

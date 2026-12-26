@@ -1,6 +1,7 @@
 package com.ragkb.service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,11 +23,14 @@ public class ConversationService {
 
     private final ChatSessionRepository chatSessionRepository;
     private final ChatMessageRepository chatMessageRepository;
+    private final AuditLogService auditLogService;
 
     public ConversationService(ChatSessionRepository chatSessionRepository,
-                               ChatMessageRepository chatMessageRepository) {
+                               ChatMessageRepository chatMessageRepository,
+                               AuditLogService auditLogService) {
         this.chatSessionRepository = chatSessionRepository;
         this.chatMessageRepository = chatMessageRepository;
+        this.auditLogService = auditLogService;
     }
 
     public PageResponse<ConversationResponse> list(int page, int size) {
@@ -64,7 +68,12 @@ public class ConversationService {
         if (!chatSessionRepository.existsById(sessionId)) {
             throw new NotFoundException("Conversation not found: " + sessionId);
         }
+        String title = chatSessionRepository.findTitleById(sessionId).orElse(null);
         chatSessionRepository.deleteById(sessionId);
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("id", sessionId);
+        before.put("title", title);
+        auditLogService.record("CONVERSATION", sessionId, title, "DELETE", before, null);
     }
 
     public void rename(String sessionId, String title) {
@@ -78,7 +87,15 @@ public class ConversationService {
         if (trimmed.length() > 255) {
             throw new IllegalArgumentException("title must be at most 255 characters");
         }
+        String oldTitle = chatSessionRepository.findTitleById(sessionId).orElse(null);
         chatSessionRepository.updateTitle(sessionId, trimmed);
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("id", sessionId);
+        before.put("title", oldTitle);
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("id", sessionId);
+        after.put("title", trimmed);
+        auditLogService.record("CONVERSATION", sessionId, trimmed, "UPDATE", before, after);
     }
 
     /**
@@ -90,9 +107,21 @@ public class ConversationService {
         if (!"UP".equals(rating) && !"DOWN".equals(rating)) {
             throw new IllegalArgumentException("rating must be UP or DOWN");
         }
+        List<String> rows = chatMessageRepository.findFeedbackRows(messageId);
+        if (rows.isEmpty()) {
+            throw new NotFoundException("Message not found: " + messageId);
+        }
+        String previous = rows.get(0);
         int updated = chatMessageRepository.updateFeedback(messageId, rating);
         if (updated == 0) {
             throw new NotFoundException("Message not found: " + messageId);
         }
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("messageId", messageId);
+        before.put("rating", previous);
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("messageId", messageId);
+        after.put("rating", rating);
+        auditLogService.record("MESSAGE_FEEDBACK", messageId, null, "FEEDBACK", before, after);
     }
 }

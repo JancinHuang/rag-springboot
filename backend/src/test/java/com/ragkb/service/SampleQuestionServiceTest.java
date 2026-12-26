@@ -29,6 +29,8 @@ class SampleQuestionServiceTest {
     private SampleQuestionRepository sampleQuestionRepository;
     @Mock
     private KnowledgeBaseRepository knowledgeBaseRepository;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private SampleQuestionService sampleQuestionService;

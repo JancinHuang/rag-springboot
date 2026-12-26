@@ -7,6 +7,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -26,6 +29,8 @@ class ConversationServiceTest {
 
     @Mock
     private ChatMessageRepository chatMessageRepository;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private ConversationService conversationService;
@@ -61,6 +66,8 @@ class ConversationServiceTest {
 
     @Test
     void recordFeedbackAcceptsUpAndDown() {
+        when(chatMessageRepository.findFeedbackRows("m1"))
+                .thenReturn(Collections.singletonList(null));
         when(chatMessageRepository.updateFeedback("m1", "UP")).thenReturn(1);
         when(chatMessageRepository.updateFeedback("m1", "DOWN")).thenReturn(1);
 
@@ -88,11 +95,12 @@ class ConversationServiceTest {
 
     @Test
     void recordFeedbackUnknownMessageThrowsNotFound() {
-        when(chatMessageRepository.updateFeedback("missing", "UP")).thenReturn(0);
+        when(chatMessageRepository.findFeedbackRows("missing")).thenReturn(Collections.emptyList());
         MessageFeedbackRequest up = new MessageFeedbackRequest();
         up.setRating("UP");
 
         assertThrows(NotFoundException.class,
                 () -> conversationService.recordFeedback("missing", up));
+        verify(chatMessageRepository, never()).updateFeedback("missing", "UP");
     }
 }

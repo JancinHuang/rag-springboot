@@ -103,6 +103,22 @@ CREATE TABLE IF NOT EXISTS sample_question (
     CONSTRAINT fk_sample_question_kb FOREIGN KEY (kb_id) REFERENCES knowledge_base (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Audit trail for business mutations (knowledge base/document/conversation/sample question/feedback).
+CREATE TABLE IF NOT EXISTS audit_log (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    biz_type      VARCHAR(32)  NOT NULL,                 -- KNOWLEDGE_BASE|DOCUMENT|CONVERSATION|SAMPLE_QUESTION|MESSAGE_FEEDBACK
+    biz_id        VARCHAR(64)  NOT NULL,
+    biz_name      VARCHAR(255)          DEFAULT NULL,
+    operation     VARCHAR(16)  NOT NULL,                 -- CREATE|UPDATE|DELETE|FEEDBACK
+    operator      VARCHAR(64)  NOT NULL DEFAULT 'admin',
+    before_json   MEDIUMTEXT            DEFAULT NULL,
+    after_json    MEDIUMTEXT            DEFAULT NULL,
+    created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_audit_created (created_at),
+    KEY idx_audit_biz (biz_type, biz_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- Per-request telemetry, one row per retrieval/answer call.
 CREATE TABLE IF NOT EXISTS retrieval_log (
     id            BIGINT       NOT NULL AUTO_INCREMENT,

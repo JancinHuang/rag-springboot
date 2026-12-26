@@ -47,6 +47,8 @@ class DocumentServiceFileTest {
     private DocumentIngestService documentIngestService;
     @Mock
     private DocumentCleanupService documentCleanupService;
+    @Mock
+    private AuditLogService auditLogService;
 
     private DocumentService documentService;
 
@@ -56,7 +58,7 @@ class DocumentServiceFileTest {
         storage.setRoot(tempDir.toString());
         documentService = new DocumentService(knowledgeBaseRepository, documentRepository,
                 pgChunkRepository, pgChunkDeletionRepository, bm25IndexCleaner,
-                documentIngestService, documentCleanupService, storage);
+                documentIngestService, documentCleanupService, storage, auditLogService);
     }
 
     @Test

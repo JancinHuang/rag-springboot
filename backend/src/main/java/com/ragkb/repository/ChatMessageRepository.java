@@ -54,6 +54,16 @@ public class ChatMessageRepository {
     }
 
     /**
+     * Returns the feedback column value(s) for a message (empty list = message not found;
+     * a single null element = message exists with no feedback yet).
+     */
+    public List<String> findFeedbackRows(String messageId) {
+        return mysqlJdbcTemplate.query(
+                "SELECT feedback FROM chat_message WHERE id = ?",
+                (rs, rowNum) -> rs.getString("feedback"), messageId);
+    }
+
+    /**
      * Inserts the assistant message, its citations and refreshes chat_session.updated_at
      * in a single MySQL transaction.
      */

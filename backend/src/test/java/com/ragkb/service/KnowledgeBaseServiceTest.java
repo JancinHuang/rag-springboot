@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.ragkb.common.NotFoundException;
 import com.ragkb.config.StorageProperties;
+import com.ragkb.dto.KnowledgeBaseResponse;
 import com.ragkb.repository.Bm25IndexCleaner;
 import com.ragkb.repository.DocumentRepository;
 import com.ragkb.repository.KnowledgeBaseRepository;
@@ -40,6 +42,8 @@ class KnowledgeBaseServiceTest {
     private Bm25IndexCleaner bm25IndexCleaner;
     @Mock
     private DocumentRepository documentRepository;
+    @Mock
+    private AuditLogService auditLogService;
 
     private KnowledgeBaseService knowledgeBaseService;
 
@@ -48,7 +52,7 @@ class KnowledgeBaseServiceTest {
         StorageProperties storage = new StorageProperties();
         storage.setRoot(tempDir.toString());
         knowledgeBaseService = new KnowledgeBaseService(repository, pgChunkDeletionRepository,
-                bm25IndexCleaner, documentRepository, storage);
+                bm25IndexCleaner, documentRepository, storage, auditLogService);
     }
 
     @Test
@@ -56,7 +60,10 @@ class KnowledgeBaseServiceTest {
         Path stored = tempDir.resolve("kb1/doc1/manual.pdf");
         Files.createDirectories(stored.getParent());
         Files.write(stored, new byte[]{1, 2, 3});
-        when(repository.existsById("kb1")).thenReturn(true);
+        KnowledgeBaseResponse kb = new KnowledgeBaseResponse();
+        kb.setId("kb1");
+        kb.setName("KB 1");
+        when(repository.findById("kb1")).thenReturn(Optional.of(kb));
         when(documentRepository.findStoragePathsByKbId("kb1"))
                 .thenReturn(List.of("kb1/doc1/manual.pdf"));
 
@@ -73,7 +80,7 @@ class KnowledgeBaseServiceTest {
 
     @Test
     void deleteUnknownKbThrowsWithoutSideEffects() {
-        when(repository.existsById("missing")).thenReturn(false);
+        when(repository.findById("missing")).thenReturn(Optional.empty());
 
         assertThrows(NotFoundException.class, () -> knowledgeBaseService.delete("missing"));
         verify(pgChunkDeletionRepository, never()).deleteByKbId("missing");

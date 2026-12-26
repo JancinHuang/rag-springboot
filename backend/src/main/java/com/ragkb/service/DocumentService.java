@@ -6,7 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -52,6 +54,7 @@ public class DocumentService {
     private final DocumentIngestService documentIngestService;
     private final DocumentCleanupService documentCleanupService;
     private final StorageProperties storageProperties;
+    private final AuditLogService auditLogService;
 
     public DocumentService(KnowledgeBaseRepository knowledgeBaseRepository,
                            DocumentRepository documentRepository,
@@ -60,7 +63,8 @@ public class DocumentService {
                            Bm25IndexCleaner bm25IndexCleaner,
                            DocumentIngestService documentIngestService,
                            DocumentCleanupService documentCleanupService,
-                           StorageProperties storageProperties) {
+                           StorageProperties storageProperties,
+                           AuditLogService auditLogService) {
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.documentRepository = documentRepository;
         this.pgChunkRepository = pgChunkRepository;
@@ -69,6 +73,7 @@ public class DocumentService {
         this.documentIngestService = documentIngestService;
         this.documentCleanupService = documentCleanupService;
         this.storageProperties = storageProperties;
+        this.auditLogService = auditLogService;
     }
 
     public DocumentResponse upload(String kbId, MultipartFile file) {
@@ -124,9 +129,11 @@ public class DocumentService {
             documentIngestService.ingest(docId);
         } catch (TaskRejectedException ex) {
             documentCleanupService.failAndCleanup(docId, "Ingest queue full");
-            return documentRepository.findById(docId)
+            DocumentResponse rejected = documentRepository.findById(docId)
                     .map(DocumentRecord::toResponse)
                     .orElseThrow(() -> new NotFoundException("Document not found: " + docId));
+            auditLogService.record("DOCUMENT", docId, rejected.getFilename(), "CREATE", null, snapshot(rejected));
+            return rejected;
         }
 
         DocumentRecord stored = documentRepository.findById(docId)
@@ -135,7 +142,32 @@ public class DocumentService {
         // Upload response always reports the just-created PENDING state, even if the worker already advanced.
         response.setStatus(DocumentRepository.STATUS_PENDING);
         response.setErrorMessage(null);
+        auditLogService.record("DOCUMENT", docId, response.getFilename(), "CREATE", null, snapshot(response));
         return response;
+    }
+
+    private Map<String, Object> snapshot(DocumentResponse doc) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", doc.getId());
+        map.put("kbId", doc.getKbId());
+        map.put("filename", doc.getFilename());
+        map.put("mimeType", doc.getMimeType());
+        map.put("sizeBytes", doc.getSizeBytes());
+        map.put("status", doc.getStatus());
+        map.put("chunkCount", doc.getChunkCount());
+        return map;
+    }
+
+    private Map<String, Object> snapshot(DocumentRecord doc) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", doc.getId());
+        map.put("kbId", doc.getKbId());
+        map.put("filename", doc.getFilename());
+        map.put("mimeType", doc.getMimeType());
+        map.put("sizeBytes", doc.getSizeBytes());
+        map.put("status", doc.getStatus());
+        map.put("chunkCount", doc.getChunkCount());
+        return map;
     }
 
     public PageResponse<DocumentResponse> list(String kbId, int page, int size) {
@@ -197,6 +229,7 @@ public class DocumentService {
         bm25IndexCleaner.removeByDocId(docId);
         documentRepository.deleteById(docId);
         deleteStoredFileQuietly(record.getStoragePath());
+        auditLogService.record("DOCUMENT", docId, record.getFilename(), "DELETE", snapshot(record), null);
     }
 
     private void deleteStoredFileQuietly(String storagePath) {

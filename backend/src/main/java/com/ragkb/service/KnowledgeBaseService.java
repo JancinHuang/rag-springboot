@@ -3,7 +3,9 @@ package com.ragkb.service;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -34,17 +36,20 @@ public class KnowledgeBaseService {
     private final Bm25IndexCleaner bm25IndexCleaner;
     private final DocumentRepository documentRepository;
     private final StorageProperties storageProperties;
+    private final AuditLogService auditLogService;
 
     public KnowledgeBaseService(KnowledgeBaseRepository repository,
                                 PgChunkDeletionRepository pgChunkDeletionRepository,
                                 Bm25IndexCleaner bm25IndexCleaner,
                                 DocumentRepository documentRepository,
-                                StorageProperties storageProperties) {
+                                StorageProperties storageProperties,
+                                AuditLogService auditLogService) {
         this.repository = repository;
         this.pgChunkDeletionRepository = pgChunkDeletionRepository;
         this.bm25IndexCleaner = bm25IndexCleaner;
         this.documentRepository = documentRepository;
         this.storageProperties = storageProperties;
+        this.auditLogService = auditLogService;
     }
 
     public List<KnowledgeBaseResponse> list() {
@@ -68,7 +73,9 @@ public class KnowledgeBaseService {
         } catch (DuplicateKeyException ex) {
             throw new ConflictException("Knowledge base name already exists: " + name);
         }
-        return get(id);
+        KnowledgeBaseResponse created = get(id);
+        auditLogService.record("KNOWLEDGE_BASE", id, created.getName(), "CREATE", null, snapshot(created));
+        return created;
     }
 
     public KnowledgeBaseResponse update(String kbId, KnowledgeBaseUpdateRequest request) {
@@ -88,7 +95,10 @@ public class KnowledgeBaseService {
         } catch (DuplicateKeyException ex) {
             throw new ConflictException("Knowledge base name already exists: " + name);
         }
-        return get(kbId);
+        KnowledgeBaseResponse updated = get(kbId);
+        auditLogService.record("KNOWLEDGE_BASE", kbId, updated.getName(), "UPDATE",
+                snapshot(existing), snapshot(updated));
+        return updated;
     }
 
     /**
@@ -100,9 +110,8 @@ public class KnowledgeBaseService {
      * omission). If step 1 or 2 fails, MySQL metadata is left untouched.
      */
     public void delete(String kbId) {
-        if (!repository.existsById(kbId)) {
-            throw new NotFoundException("Knowledge base not found: " + kbId);
-        }
+        KnowledgeBaseResponse existing = repository.findById(kbId)
+                .orElseThrow(() -> new NotFoundException("Knowledge base not found: " + kbId));
         // Collect stored file paths before the document rows are cascade-deleted.
         List<String> storagePaths = documentRepository.findStoragePathsByKbId(kbId);
         // Step 1: PostgreSQL rag_kb (child_chunk -> parent_chunk)
@@ -113,6 +122,16 @@ public class KnowledgeBaseService {
         repository.deleteById(kbId);
         // Step 4: best-effort removal of uploaded files and their (now empty) directories
         deleteStoredFilesQuietly(storagePaths);
+        auditLogService.record("KNOWLEDGE_BASE", kbId, existing.getName(), "DELETE",
+                snapshot(existing), null);
+    }
+
+    private Map<String, Object> snapshot(KnowledgeBaseResponse kb) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", kb.getId());
+        map.put("name", kb.getName());
+        map.put("description", kb.getDescription());
+        return map;
     }
 
     private void deleteStoredFilesQuietly(List<String> storagePaths) {
