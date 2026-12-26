@@ -40,6 +40,7 @@
 - [`docs/api-contract.md`](docs/api-contract.md)：全部 REST/SSE 接口契约
 - [`docs/db-schema.sql`](docs/db-schema.sql)：MySQL 与 PostgreSQL 建表脚本
 - [`docs/eval-spec.md`](docs/eval-spec.md)：检索评测配置与指标定义
+- [`docs/testing.md`](docs/testing.md)：测试策略、28 个后端单元测试、接口/UI 冒烟与评测结果记录
 - [`docs/migrations/`](docs/migrations/)：已有数据库的增量迁移脚本
 
 ## 目录结构
