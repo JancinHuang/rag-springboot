@@ -1,0 +1,14 @@
+# Build output and local runtime data
+target/
+data/
+*.log
+
+# IDE / VCS
+.idea/
+*.iml
+.vscode/
+.git/
+
+# Local env files
+.env
+*.local
