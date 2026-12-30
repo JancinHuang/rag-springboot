@@ -528,4 +528,28 @@ onMounted(load)
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+@media (max-width: 767px) {
+  /* Labels would be orphaned when the selects wrap; the select placeholders are self-describing. */
+  .audit-filters__label {
+    display: none;
+  }
+
+  .audit-filters__select {
+    flex: 1 1 calc(50% - 5px);
+    width: auto;
+    min-width: 0;
+  }
+
+  .audit-filters__meta {
+    flex: 1 1 100%;
+    margin-left: 0;
+    text-align: right;
+  }
+
+  /* Keep the three-column diff readable by letting it scroll horizontally. */
+  .audit-diff {
+    min-width: 520px;
+  }
+}
 </style>

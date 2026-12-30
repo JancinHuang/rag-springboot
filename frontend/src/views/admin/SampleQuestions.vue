@@ -394,4 +394,17 @@ onMounted(async () => {
 .sq-form__control {
   width: 100%;
 }
+
+@media (max-width: 767px) {
+  .sq-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .sq-header__actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
 </style>

@@ -637,4 +637,19 @@ onMounted(load)
   gap: 8px;
   margin-top: 16px;
 }
+
+@media (max-width: 767px) {
+  /* The 420px minimum track overflows a 375px phone viewport. */
+  .dash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dash-card {
+    padding: 14px 12px;
+  }
+
+  .dash-shortcuts .t-button {
+    flex: 1 1 auto;
+  }
+}
 </style>
