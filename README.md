@@ -47,12 +47,91 @@
 ## 目录结构
 
 ```
-backend/    Spring Boot 后端（controller / service / retrieval / repository / ingest / chat）
-frontend/   Vue 3 前端（管理端 + 对话端）
+backend/    Spring Boot 后端（controller / service / retrieval / repository / ingest / chat；含 Dockerfile）
+frontend/   Vue 3 前端（管理端 + 对话端；含 Dockerfile、nginx.conf）
 eval/       检索评测脚本、数据集与结果（eval/results/<run-id>/）
 scripts/    本地开发脚本（run-backend.ps1：加载 .env 并启动后端）
-docs/       契约与设计文档
+docs/       契约与设计文档（含 db-schema-mysql.sql / db-schema-pg.sql 拆分初始化脚本）
+docker-compose.yml  Docker + Nginx 完整部署栈（mysql / postgres / backend / frontend）
 ```
+
+## Docker + Nginx 部署（无 GPU 服务器）
+
+服务器没有 GPU 时，使用 Docker Compose 一键部署：服务端把 Embedding、Reranker、Chat LLM 全部切到第三方云端 API（默认 DashScope 兼容接口），本地开发脚本（`scripts/*.ps1`）和 Ollama / tiebreak 均不需要安装。
+
+### 1. 架构与端口
+
+| 服务 | 镜像 / 构建 | 容器名 | 宿主机端口 | 说明 |
+|---|---|---|---|---|
+| `mysql` | `mysql:8.0` | `rag-mysql` | 不暴露 | `rag_meta`，`TZ=Asia/Shanghai` + `--default-time-zone=+08:00` |
+| `postgres` | `pgvector/pgvector:pg17` | `rag-pgvector` | 不暴露 | `rag_kb`，`TZ=Asia/Shanghai` |
+| `backend` | `build: ./backend`（Maven → Temurin 17 JRE） | `rag-backend` | 不暴露 | `TZ=Asia/Shanghai`，云端 provider 环境变量 |
+| `frontend` | `build: ./frontend`（Node 22 → nginx 1.27） | `rag-frontend` | `${HTTP_PORT:-80}:80` | 静态资源 + `/api` 反向代理 |
+
+- 只有前端 80 端口发布到宿主机；浏览器所有请求走同源 `http://<服务器>/api/...`，由 nginx 反代到 `backend:8080`（后端没有 CORS 头，同源访问无需额外配置）。
+- nginx 对 `/api/v1/chat/stream` 关闭 `proxy_buffering`（`proxy_cache off`、`gzip off`，读超时 300s）保证 SSE 实时下发；`client_max_body_size 120m` 匹配文档上传上限；`/` 走 SPA history fallback。
+- 命名卷：`mysql_data`（MySQL 数据）、`pg_data`（PostgreSQL 数据）、`backend_data`（上传文件 `data/uploads` + 本地 Lucene BM25 索引 `data/bm25-index`，挂载到容器 `/app/data`）。
+
+### 2. 配置 `.env`（服务器根目录，gitignored）
+
+```dotenv
+# 数据库（compose 创建库与账号；DB_HOST/MYSQL_HOST 由 compose 固定为服务名）
+DB_NAME=rag_kb
+DB_USER=postgres
+DB_PASSWORD=<强密码>
+MYSQL_DB=rag_meta
+MYSQL_USER=root
+MYSQL_PASSWORD=<强密码>
+
+# Chat LLM（OpenAI 兼容，DashScope）
+LLM_MODEL=qwen-max
+LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+LLM_API_KEY=<DashScope API Key>
+
+# Embedding：OpenAI 兼容端点（text-embedding-v3 默认 1024 维，与 vector(1024) 一致）
+EMBEDDING_PROVIDER=openai
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+EMBEDDING_MODEL=text-embedding-v3
+EMBEDDING_API_KEY=<DashScope API Key>
+
+# Reranker：DashScope 原生 qwen3-rerank 协议
+RERANKER_PROVIDER=dashscope
+RERANKER_URL=https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+RERANKER_MODEL=qwen3-rerank
+RERANKER_API_KEY=            # 可空，回退 EMBEDDING_API_KEY
+```
+
+说明：
+- `EMBEDDING_PROVIDER` / `RERANKER_PROVIDER` 在 compose 中默认就是 `openai` / `dashscope`，不写也会用云端；真实 API Key 必须填。
+- `DB_HOST` / `MYSQL_HOST` 在 compose 中被固定为 `postgres` / `mysql`（`.env` 里的 `127.0.0.1` 仅本地脚本使用，容器忽略）。不要给 mysql 容器设置 `MYSQL_USER=root`（官方镜像会拒绝），后端以 `root` + `MYSQL_PASSWORD` 连接。
+- 云端 Reranker 在 `/api/v1/health` 中返回 `CONFIGURED`（不做 TCP 探测），`/admin/settings` 可看到 provider / model / API Key 状态。
+- **切换 Embedding 模型需要重新向量化已有文档**：新服务器是空库，首次部署后直接上传文档即可；若复用旧本地库数据，旧向量（bge-m3）与云端模型不兼容，需重新上传。
+- 如需在宿主机运行 `eval/run_eval.py`，可在 `docker-compose.yml` 给 `backend` 临时加 `ports: ["127.0.0.1:8080:8080"]`。
+
+### 3. 启动与首次初始化
+
+```bash
+git clone <repo> && cd rag-springboot
+git checkout feature/cloud-provider     # 本次部署分支（含云端 provider 适配）
+cp .env.example .env                    # 按上节填写密钥
+docker compose up -d --build
+docker compose ps
+```
+
+- 首次启动空卷时数据库自动初始化：`docs/db-schema-mysql.sql` 挂载到 mysql 的 `/docker-entrypoint-initdb.d/01-schema.sql`（建表于 `MYSQL_DATABASE`），`docs/db-schema-pg.sql` 挂载到 postgres 的 `/docker-entrypoint-initdb.d/01-schema.sql`（`CREATE EXTENSION vector` + 建表）。`docs/db-schema.sql` 仍是权威源，两份拆分文件需与其同步维护。
+- `backend` 在 mysql/postgres 健康检查通过后启动，`frontend` 在 backend `/api/v1/health` 为 `UP` 后启动。
+- 打开 `http://<服务器>/admin/dashboard`，上传文档即可使用。
+- 常用命令：
+
+```bash
+docker compose logs -f backend          # 查看后端日志
+curl http://127.0.0.1/api/v1/health     # 经 nginx 反代检查健康状态
+docker compose down                     # 停止（保留数据卷）
+docker compose down -v                  # 停止并删除数据卷（重新初始化会重新执行 schema）
+docker compose up -d --build backend frontend   # 只重建应用镜像
+```
+
+- 已有数据库升级结构时才需要手工执行 `docs/migrations/`；全新部署的 schema 已包含全部列与表。
 
 ## 本地运行（Windows，无需 Docker）
 

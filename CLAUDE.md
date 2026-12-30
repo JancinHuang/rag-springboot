@@ -13,34 +13,37 @@ This is an implemented graduation-project RAG knowledge-base system, now in its 
 - `e2e/` — `smoke.mjs` headless-Chrome smoke test over the admin pages and chat welcome screen.
 - `docs/` — authoritative contracts and design docs:
   - `docs/api-contract.md` — endpoints, retrieval modes, telemetry fields
-  - `docs/db-schema.sql` — MySQL (`rag_meta`) + PostgreSQL/pgvector (`rag_kb`) tables
+  - `docs/db-schema.sql` — authoritative MySQL (`rag_meta`) + PostgreSQL/pgvector (`rag_kb`) schema; `docs/db-schema-mysql.sql` / `docs/db-schema-pg.sql` are the per-database split copies mounted into `docker-entrypoint-initdb.d` (keep in sync)
   - `docs/architecture.md` — architecture, data flows, degradation and deletion rules
   - `docs/eval-spec.md` — retrieval experiment configs, dataset format, metrics
   - `docs/testing.md` — test strategy and recorded unit/API/UI/eval results
   - `docs/migrations/` — incremental migrations for existing databases (`001`–`004`)
-- `docker-compose.yml` / `.env.example` — optional containerized databases and env template (local dev runs MySQL/PostgreSQL natively).
+- `docker-compose.yml` — full Docker + Nginx deployment stack (no-GPU server): `mysql:8.0` (`rag-mysql`, `TZ=Asia/Shanghai`, `--default-time-zone=+08:00`, initialized from `docs/db-schema-mysql.sql`), `pgvector/pgvector:pg17` (`rag-pgvector`, `TZ=Asia/Shanghai`, initialized from `docs/db-schema-pg.sql`), `backend` (`build: ./backend`, server-side Maven → Temurin 17 JRE, `DB_HOST=postgres` / `MYSQL_HOST=mysql`, cloud `EMBEDDING_PROVIDER=openai` + `RERANKER_PROVIDER=dashscope` + `LLM_*` injected from `.env`, `TZ=Asia/Shanghai`, `backend_data` volume at `/app/data` for uploads + BM25 index) and `frontend` (`build: ./frontend`, Node 22 build → `nginx:1.27-alpine`, `frontend/nginx.conf` static + `/api` proxy with SSE buffering off, the only published port `${HTTP_PORT:-80}:80`). Volumes: `mysql_data`, `pg_data`, `backend_data`. Local dev still runs MySQL/PostgreSQL natively via `scripts/*.ps1`; `.env.example` documents both modes.
 
 Key commands: `cd backend && mvn test`, `cd frontend && npm run build`, `node e2e/smoke.mjs` (requires backend 8080 + frontend 5173 running), and `python eval/run_eval.py --kb-id <id> --dataset eval/datasets/esp32_qa.jsonl`.
 
 ## Local infrastructure
 
-Start the databases (Docker Compose automatically reads `.env` from the repo root; copy `.env.example` to `.env` first and fill in secrets):
+Local development runs MySQL and PostgreSQL natively (the `scripts/*.ps1` helpers). The repo-root `docker-compose.yml` is the **full deployment stack** for a no-GPU server (mysql / postgres / backend / frontend); see README "Docker + Nginx 部署（无 GPU 服务器）". Docker Compose reads `.env` from the repo root for variable substitution (copy `.env.example` to `.env` and fill in secrets):
 
-```powershell
-Copy-Item .env.example .env
-docker compose up -d
+```bash
+docker compose up -d --build
 docker compose ps
-docker compose down
+docker compose down      # add -v to also delete the data volumes (re-runs the init SQL)
 ```
 
 Services defined in `docker-compose.yml`:
 
-| Service  | Image                  | Default port | Default DB | Purpose (from env/docs)        |
-|----------|------------------------|--------------|------------|--------------------------------|
-| postgres | `pgvector/pgvector:pg16` | 5432       | `rag_kb`   | Vector store (embeddings)      |
-| mysql    | `mysql:8.0`            | 3306         | `rag_meta` | Relational metadata/MySQL      |
+| Service  | Image / build                       | Host port        | Default DB | Purpose                          |
+|----------|-------------------------------------|------------------|------------|----------------------------------|
+| mysql    | `mysql:8.0`                         | not published    | `rag_meta` | Relational metadata; init from `docs/db-schema-mysql.sql` |
+| postgres | `pgvector/pgvector:pg17`            | not published    | `rag_kb`   | Vector store; init from `docs/db-schema-pg.sql` |
+| backend  | `build: ./backend` (Maven → JRE 17) | not published    | —          | Spring Boot API with cloud provider env vars |
+| frontend | `build: ./frontend` (Node → nginx)  | `${HTTP_PORT:-80}:80` | —     | Static SPA + `/api` reverse proxy (SSE buffering off) |
 
-**MySQL timezone caveat**: MySQL `DATETIME` columns store wall-clock time in the MySQL session's timezone, and the JDBC URL intentionally has no `serverTimezone` parameter; the driver interprets those values in the JVM's default timezone. On Windows the local MySQL server and the JVM are both UTC+8, so they match. If you switch to `docker-compose`, the `mysql:8.0` container defaults to UTC and `CURRENT_TIMESTAMP` writes UTC, which will read back 8 hours off under a UTC+8 JVM. Set `TZ=Asia/Shanghai` on the mysql service (or otherwise align the container timezone with the JVM) before relying on timestamps.
+Volumes: `mysql_data`, `pg_data`, `backend_data` (uploads + BM25 index). Only the frontend port is exposed; the browser calls same-origin `/api/...` which nginx proxies to `backend:8080`.
+
+**MySQL timezone caveat**: MySQL `DATETIME` columns store wall-clock time in the MySQL session's timezone, and the JDBC URL intentionally has no `serverTimezone` parameter; the driver interprets those values in the JVM's default timezone. On Windows the local MySQL server and the JVM are both UTC+8, so they match. The `mysql:8.0` container defaults to UTC, so `docker-compose.yml` sets `TZ=Asia/Shanghai` + `--default-time-zone=+08:00` on mysql **and** `TZ=Asia/Shanghai` on the backend container (the JVM must also be UTC+8, otherwise timestamps still read back 8 hours off).
 
 Both services expose healthchecks and named volumes (`pgdata`, `mysqldata`). Connection settings are driven by `DB_*` / `MYSQL_*` env vars in `.env.example`; embedding/reranker/LLM settings (`EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, `RERANKER_PROVIDER`, `RERANKER_URL`, `RERANKER_API_KEY`, `RERANKER_MODEL`) are also passed through environment variables, not committed.
 

@@ -3,11 +3,19 @@
 -- Derived from docker-compose.yml (.env.example) and the proposals in docs/.
 -- Two databases are used, so this file has two sections:
 --   1) MySQL (rag_meta)      -> business/metadata tables
---   2) PostgreSQL (rag_kb)   -> pgvector vector store (parents, child chunks, embeddings)
+--   2) PostgreSQL 17 (rag_kb) -> pgvector vector store (parents, child chunks, embeddings)
 --
 -- NOTE: embedding dimension below is 1024 as a v0 placeholder; it MUST match the
 -- EMBEDDING_MODEL selected in .env. Changing it requires a migration; never edit
 -- this file ad hoc — update it and add a migration together.
+--
+-- DOCKER INITIALIZATION (docker-compose.yml): a database container cannot be fed the
+-- whole two-section file, so PostgreSQL and MySQL each have a single-database copy
+-- that is mounted into /docker-entrypoint-initdb.d:
+--   docs/db-schema-mysql.sql -> mysql    (SECTION 1 only)
+--   docs/db-schema-pg.sql    -> postgres (SECTION 2 only)
+-- This file stays the authoritative source; whenever a section below changes, update
+-- the matching split file in the same commit so the Docker init scripts stay in sync.
 --
 -- CROSS-DATABASE DELETE ORDER (MySQL and PostgreSQL cannot cascade across databases,
 -- so the application layer must always delete in this fixed order):
@@ -152,7 +160,7 @@ CREATE TABLE IF NOT EXISTS retrieval_log_item (
 
 
 -- ============================================================================
--- SECTION 2: PostgreSQL 16 + pgvector — database `rag_kb` (DB_NAME)
+-- SECTION 2: PostgreSQL 17 + pgvector — database `rag_kb` (DB_NAME)
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS vector;
