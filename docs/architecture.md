@@ -23,9 +23,19 @@ Monolithic, layered backend with a single-repo frontend hosting two UIs:
   - Local Lucene index — BM25 keyword index owned by `backend/`; its directory is an application
     config property, not an environment variable (no new env vars are introduced).
 - **External**: LLM (`LLM_MODEL`, `LLM_BASE_URL` / `LLM_API_KEY`), embeddings (`EMBEDDING_PROVIDER`,
-  `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`), reranker (`RERANKER_URL`).
+  `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `EMBEDDING_MODEL`), reranker (`RERANKER_PROVIDER`,
+  `RERANKER_URL`, `RERANKER_API_KEY`, `RERANKER_MODEL`).
   `EMBEDDING_PROVIDER` accepts `placeholder` (local development only; eval rejects or marks
-  placeholder output `unverified`), `openai`, or `ollama`.
+  placeholder output `unverified`), `openai`, or `ollama`; `openai` targets any OpenAI-compatible
+  `/embeddings` endpoint (e.g. DashScope compatible-mode `text-embedding-v3`, default 1024 dims).
+  `RERANKER_PROVIDER` accepts `local` (default; tiebreak flat protocol `{model, query, documents,
+  top_n}` -> top-level `results`), `openai` (remote OpenAI-compatible flat protocol, key + model
+  required), or `dashscope` (DashScope native `qwen3-rerank`: `{model, input: {query, documents},
+  parameters: {top_n, return_documents: false}}` -> `output.results`). `RERANKER_API_KEY` falls back
+  to `EMBEDDING_API_KEY` when empty; `RERANKER_MODEL` empty uses the provider default (local
+  `qllama/bge-reranker-v2-m3`, dashscope `qwen3-rerank`; openai requires an explicit model).
+  Both embedding and reranker therefore switch between local and cloud APIs by configuration only
+  (no GPU required on the server).
 
 ## 2. Core data flows
 
@@ -50,7 +60,12 @@ flowchart LR
 - Defaults: parent chunk 1000 chars, child chunk 300 chars, overlap 50 chars. Actual values used
   per run are still recorded in `eval/results/<run-id>/config.json`.
 - Embeddings must have dimension 1024 to match `vector(1024)` (placeholder until `EMBEDDING_MODEL`
-  is fixed; a change needs a migration in both this doc and `docs/db-schema.sql`).
+  is fixed; a change needs a migration in both this doc and `docs/db-schema.sql`). The client does
+  not send a `dimensions` parameter and relies on the model default being 1024 (e.g. DashScope
+  `text-embedding-v3`).
+- Switching the embedding model (local <-> cloud or another model) changes the vector space:
+  existing `child_chunk.embedding` rows must be re-vectorized (re-upload documents or rebuild the
+  embeddings) before vector/hybrid retrieval is meaningful. BM25 and reranking are unaffected.
 
 ### 2.2 Retrieval and SSE streaming Q&A
 
@@ -168,8 +183,13 @@ flowchart LR
   booleans); URLs are stripped of userinfo and query strings.
 - **Health** (`GET /api/v1/health`): top-level `status` keeps its original meaning (MySQL and
   PostgreSQL both `UP`), so eval scripts stay compatible. Additional fields report LLM
-  `configured`, local embedding (`ollama`) and reranker TCP reachability (`UP`/`DOWN`/`SKIPPED`/
-  `CONFIGURED`) plus a `warnings` list (URLs sanitized).
+  `configured`. `embedding` reports `provider`, `configured`, `status`: local `ollama` uses a TCP
+  reachability probe (`UP`/`DOWN`), cloud `openai` reports `CONFIGURED` once base URL and model are
+  set, placeholder/incomplete -> `SKIPPED`. `reranker` reports `configured`, `provider`, `model`,
+  `apiKeyConfigured`, `status`: `local` is TCP-probed (`UP`/`DOWN`), cloud providers (`dashscope` /
+  `openai`) return `CONFIGURED` when URL + model + key (RERANKER_API_KEY or EMBEDDING_API_KEY
+  fallback) are present and are never TCP-probed, otherwise `SKIPPED` with a warning. `warnings`
+  lists dependency hints with sanitized URLs.
 - **Sample questions** (`/api/v1/sample-questions`, `/api/v1/knowledge-bases/{kbId}/sample-questions`):
   per-KB welcome-screen example questions stored in MySQL `sample_question` (FK `kb_id` cascades on
   KB delete), ordered by `sort_order`; the admin page manages CRUD, the chat welcome screen loads
@@ -228,10 +248,12 @@ Idempotency and cleanup rules:
 
 ## 5. External dependency degradation and telemetry
 
-- **`RERANKER_URL` unavailable or slow**: on timeout or any error, fall back to the `HYBRID_RRF`
-  ranking (RRF results returned un-reranked), log a warning, and record `rerank_ms` for the failed
-  attempt. The response keeps the requested `mode` value (no new enum or field); evaluators should
-  read the warning/telemetry when interpreting `HYBRID_RRF_RERANK` runs.
+- **`RERANKER_URL` unavailable or slow** (any provider: local timeout, cloud auth error, non-2xx,
+  invalid response): on any error, fall back to the `HYBRID_RRF` ranking (RRF results returned
+  un-reranked), log a warning, and record `rerank_ms` for the failed attempt. The response keeps the
+  requested `mode` value (no new enum or field); evaluators should read the warning/telemetry when
+  interpreting `HYBRID_RRF_RERANK` runs. A misconfigured cloud reranker (missing key/model) is
+  reported as `configured=false` in settings/health and also falls back to `HYBRID_RRF`.
 - **LLM / embedding endpoints** are read from `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `EMBEDDING_MODEL` only;
   failures surface via the `error` SSE event or `FAILED` document status — no silent fallbacks.
   Transient LLM IO failures (e.g. `Connection reset` on a stale keep-alive socket) and retryable
@@ -270,4 +292,8 @@ Idempotency and cleanup rules:
   not used in this environment.
 - Integration commands are run from PowerShell; `eval/` scripts should be runnable without Docker.
 - `GET /api/v1/health` reports database status plus LLM/embedding/reranker dependency hints;
-  check it before demos/eval runs (the local Ollama embedding service and reranker must be up).
+  check it before demos/eval runs (in local mode the Ollama embedding service and tiebreak
+  reranker must be up; in cloud mode the corresponding statuses are `CONFIGURED`).
+- `scripts/start-demo.ps1` reads only the provider switches from `.env`: it skips starting Ollama
+  when `EMBEDDING_PROVIDER=openai` and skips starting the local tiebreak reranker when
+  `RERANKER_PROVIDER` is not `local`.

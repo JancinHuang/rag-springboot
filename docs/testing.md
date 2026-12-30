@@ -10,7 +10,7 @@
 | 后端 | Spring Boot 3.4.4，端口 `8080` |
 | 前端 | Vue 3 + TypeScript + Vite 7，端口 `5173`（`/api` 代理到 8080） |
 | 数据库 | MySQL 8.0（`rag_meta`）+ PostgreSQL 17 + pgvector（`rag_kb`） |
-| 模型服务 | DashScope 兼容 LLM；本地 Ollama `bge-m3`（11434）；本地 tiebreak Reranker `qllama/bge-reranker-v2-m3`（11435） |
+| 模型服务 | DashScope 兼容 LLM；本地 Ollama `bge-m3`（11434）；本地 tiebreak Reranker `qllama/bge-reranker-v2-m3`（11435）；也支持切云端：Embedding `EMBEDDING_PROVIDER=openai`（DashScope 兼容 `text-embedding-v3`），Reranker `RERANKER_PROVIDER=dashscope`（`qwen3-rerank`） |
 | 浏览器 | Headless Chrome（DevTools Protocol，`C:/Program Files/Google/Chrome/Application/chrome.exe`） |
 
 一键启动全部服务并自检：`powershell -ExecutionPolicy Bypass -File scripts/start-demo.ps1`（等待 `/api/v1/health` 中数据库与本地依赖均为 UP）。

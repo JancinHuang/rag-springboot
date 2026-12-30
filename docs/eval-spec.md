@@ -20,7 +20,8 @@ The enum strings must be used verbatim in code, API payloads, and result files.
 - Final passages kept for answer generation after reranking: **3–5** (`rerankTopN = 5` default)
 - RRF constant `k`: record the value used (default **60**)
 - Child chunk size / overlap and parent chunk size: record exact values per run
-- Embedding model (`EMBEDDING_MODEL`), reranker endpoint (`RERANKER_URL`), LLM (`LLM_BASE_URL`)
+- Embedding model (`EMBEDDING_MODEL`), reranker provider/endpoint/model (`RERANKER_PROVIDER`,
+  `RERANKER_URL`, `RERANKER_MODEL`; empty model uses the provider default), LLM (`LLM_BASE_URL`)
 
 ## Dataset
 
@@ -51,7 +52,7 @@ exact config (seed, chunk sizes, RRF k, topK, rerankTopN, model names, dataset f
   do not write results elsewhere).
 - Each run directory must contain `eval/results/<run-id>/config.json` recording at least:
   `embeddingProvider`, `embeddingModel`, `embeddingDim`, `rrfK`, `topK`, `rerankTopN`, `seed`
-  (plus chunk sizes, reranker model/URL, dataset file hash, and per-mode metrics), so every thesis
+  (plus chunk sizes, reranker `provider`/model/URL, dataset file hash, and per-mode metrics), so every thesis
   table and chart can be regenerated from the run directory.
 - The embedding provider must be identical across all four modes in a run. If
   `embeddingProvider` is `placeholder`, eval must refuse to run or mark the run `unverified`.

@@ -32,7 +32,7 @@
 
 - **后端**：Spring Boot 3.4.4 / Java 17 / Maven 3.9，JDBC（JdbcTemplate）
 - **存储**：MySQL 8.0（`rag_meta` 元数据、会话、反馈、检索日志）+ PostgreSQL + pgvector（`rag_kb` 父子分块与 1024 维向量）+ 本地 Lucene BM25 索引
-- **外部模型**：OpenAI 兼容 Chat LLM（如 DashScope）、Embedding（`placeholder` / `openai` / `ollama`，默认本地 Ollama `bge-m3`）、Cross-encoder Reranker（本地服务，失败自动降级为 `HYBRID_RRF`）
+- **外部模型**：OpenAI 兼容 Chat LLM（如 DashScope）、Embedding（`placeholder` / `openai` / `ollama`，默认本地 Ollama `bge-m3`，可切云端兼容 API）、Cross-encoder Reranker（`local` 本地 tiebreak / `dashscope` 通义 qwen3-rerank / `openai` 兼容端点，按 `RERANKER_PROVIDER` 切换；失败自动降级为 `HYBRID_RRF`）
 - **前端**：Vue 3 + TypeScript + Vite 7 + TDesign Vue Next + Pinia + Vue Router + Axios + markdown-it
 
 ## 文档
@@ -61,8 +61,8 @@ docs/       契约与设计文档
 - JDK 17、Maven 3.9、Node.js 20+
 - MySQL 8.0（本机服务，端口默认 3306）
 - PostgreSQL 16+ 并安装 `pgvector` 扩展（端口默认 5432）
-- 本地 Ollama（端口 11434，拉取 `bge-m3`）——用于 Embedding
-- 本地 Reranker 服务（端口 11435，OpenAI 兼容 `/v1/rerank`）——可选，未配置/不可达时自动降级
+- 本地 Ollama（端口 11434，拉取 `bge-m3`）——仅 `EMBEDDING_PROVIDER=ollama`（默认本地模式）时需要；改用云端 Embedding 时可跳过
+- 本地 Reranker 服务（端口 11435，OpenAI 兼容 `/v1/rerank`）——仅 `RERANKER_PROVIDER=local`（默认）时需要，可选，未配置/不可达时自动降级；改用云端 Reranker 时可跳过
 - 可用的 Chat LLM API（DashScope 等 OpenAI 兼容接口）
 
 ### 2. 配置 `.env`
@@ -71,7 +71,28 @@ docs/       契约与设计文档
 Copy-Item .env.example .env
 ```
 
-按 `.env.example` 填写：`DB_*`（PostgreSQL）、`MYSQL_*`（MySQL）、`LLM_*`、`EMBEDDING_*`、`RERANKER_URL`。`.env` 已在 `.gitignore` 中，不要提交。
+按 `.env.example` 填写：`DB_*`（PostgreSQL）、`MYSQL_*`（MySQL）、`LLM_*`、`EMBEDDING_*`、`RERANKER_PROVIDER`、`RERANKER_URL`、`RERANKER_API_KEY`、`RERANKER_MODEL`。`.env` 已在 `.gitignore` 中，不要提交。
+
+#### 服务器无 GPU：切换云端 API（可选）
+
+本地默认模式使用本地 Ollama `bge-m3`（Embedding）+ 本地 tiebreak（Reranker）。服务器没有 GPU 时，两者都可以切到第三方云端 API，本地模式配置保持不变：
+
+```dotenv
+# Embedding：OpenAI 兼容端点（DashScope 兼容模式；text-embedding-v3 默认 1024 维，与 vector(1024) 一致）
+EMBEDDING_PROVIDER=openai
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+EMBEDDING_MODEL=text-embedding-v3
+EMBEDDING_API_KEY=<DashScope API Key>
+
+# Reranker：DashScope 原生 qwen3-rerank 协议（也可用 RERANKER_PROVIDER=openai 走扁平兼容协议）
+RERANKER_PROVIDER=dashscope
+RERANKER_URL=https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+RERANKER_MODEL=qwen3-rerank
+# 留空时回退使用 EMBEDDING_API_KEY
+RERANKER_API_KEY=<DashScope API Key>
+```
+
+> **重要**：切换 Embedding 模型后，已有文档的向量由旧模型生成，与新查询向量不在同一语义空间。需要对已有文档重新向量化（重新上传文档，或清空后重建 `child_chunk.embedding`）后，向量检索 / 混合检索结果才有意义；BM25 与 Reranker 不受影响。Reranker 切换不需要重建任何数据。
 
 ### 3. 初始化数据库
 
@@ -98,7 +119,8 @@ ollama serve
 ollama pull bge-m3
 ```
 
-- 启动本地 Reranker（端口 11435，模型名与 `application.yml` 中 `app.reranker.model` 一致，默认 `qllama/bge-reranker-v2-m3`）。
+- 启动本地 Reranker（端口 11435，模型名取 `RERANKER_MODEL`，为空时本地默认 `qllama/bge-reranker-v2-m3`，与 `scripts/start-demo.ps1` 的 `-RerankerModel` 一致）。
+- 若使用云端 Embedding（`EMBEDDING_PROVIDER=openai`）可不启动 Ollama；若使用云端 Reranker（`RERANKER_PROVIDER=dashscope` / `openai`）可不启动本地 Reranker（`scripts/start-demo.ps1` 会自动跳过对应步骤）。
 
 ### 5. 启动后端
 
@@ -108,13 +130,13 @@ powershell -ExecutionPolicy Bypass -File scripts/run-backend.ps1
 
 脚本会读取 `.env` 注入环境变量（不会打印值）并执行 `mvn spring-boot:run`，默认监听 `http://127.0.0.1:8080`。
 
-健康检查（数据库状态 + LLM 配置 + Embedding/Reranker 可达性 + warnings）：
+健康检查（数据库状态 + LLM 配置 + Embedding 配置/本地可达性 + Reranker 配置/本地可达性 + warnings；云端 Reranker 返回 `CONFIGURED` 且不发起 TCP 探测）：
 
 ```powershell
 curl.exe --noproxy "*" http://127.0.0.1:8080/api/v1/health
 ```
 
-> 顶层 `status` 仍表示两个数据库是否可用（`UP`/`DEGRADED`），与评测脚本兼容；`llm` / `embedding` / `reranker` 与 `warnings` 单独给出依赖提示。
+> 顶层 `status` 仍表示两个数据库是否可用（`UP`/`DEGRADED`），与评测脚本兼容；`llm` / `embedding` / `reranker`（含 `provider` / `apiKeyConfigured`）与 `warnings` 单独给出依赖提示。
 
 ### 6. 启动前端
 
@@ -132,7 +154,8 @@ npm run dev
 
 - `app.chat.sse-timeout-ms`（默认 120000）、`app.chat.history-messages`（默认 6）
 - `app.chat.query-rewrite-enabled`（默认 `false`）：开启后检索前用 LLM 改写问题；失败自动回退原问题；原始问题仍用于回答提示词、标题、消息与检索日志
-- `app.llm.*`（超时、重试 `max-retries`/`retry-backoff-ms`、温度）、`app.embedding.*`、`app.reranker.*`：超时与模型参数
+- `app.llm.*`（超时、重试 `max-retries`/`retry-backoff-ms`、温度）、`app.embedding.*`：超时与批大小参数
+- `app.reranker.provider` / `app.reranker.model`：分别由 `RERANKER_PROVIDER` / `RERANKER_MODEL` 映射（默认 `local` / 按 provider 给默认值）；`app.reranker.connect-timeout-ms`、`read-timeout-ms` 为超时参数
 - `app.rrf.k`（默认 60）、`app.bm25.index-path`、`app.storage.root`
 
 ## 测试与评测
@@ -173,4 +196,5 @@ python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp3
 - PDF 原文接口支持单段 HTTP Range 请求（`206 Partial Content` / `Content-Range` / `416`），浏览器内嵌预览可按需分段加载；整本 PDF 仍会完整下载到浏览器用于预览，超大 PDF 的分段渲染未优化；DOCX 暂不支持在线预览，仅支持下载。
 - 推荐追问在回答完成时同步生成（会纳入 `done.telemetry.total_ms`），生成失败降级为空数组；结果随 assistant 消息落库（`chat_message.suggested_questions`），历史会话也会显示。参考来源只保存/展示回答实际使用的文档（引用核对同样为辅助 LLM 调用、计入 `total_ms`；失败回退排名第一的文档，核对输出为空则不显示来源；检索日志仍记录全部检索候选）。检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
 - 反馈提交后可通过消息接口返回的 `feedback` 字段恢复高亮；不支持取消反馈（可重复提交覆盖为另一值）。
-- Embedding（Ollama）与 Reranker 为本地外部服务，演示前请通过 `/api/v1/health` 确认可达。
+- Embedding 与 Reranker 默认是本地外部服务（Ollama / tiebreak），也可按上文切到云端 API；演示前请通过 `/api/v1/health` 确认依赖状态。
+- 切换 Embedding 模型（本地 ↔ 云端或更换模型）后需重新向量化已有文档（重新上传或重建 `child_chunk.embedding`），否则新旧向量混用会导致向量/混合检索结果失真；当前未提供一键重建接口。

@@ -14,12 +14,23 @@ endpoints or env vars without updating this file first.
   `VECTOR`, `BM25`, `HYBRID_RRF`, `HYBRID_RRF_RERANK`.
 - Configuration comes only from env vars already declared in `.env.example`:
   `DB_*`, `MYSQL_*`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_PROVIDER`,
-  `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `RERANKER_URL`.
+  `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `RERANKER_PROVIDER`, `RERANKER_URL`, `RERANKER_API_KEY`,
+  `RERANKER_MODEL`.
   Empty `LLM_MODEL` means chat streaming is unavailable.
   Do not invent new env var names here without adding them to `.env.example` first.
 - `EMBEDDING_MODEL` must produce vectors of exactly 1024 dimensions to match `vector(1024)`.
   `EMBEDDING_PROVIDER` accepts `placeholder` (local development only; evaluation must reject or
-  mark placeholder output `unverified`), `openai`, or `ollama`.
+  mark placeholder output `unverified`), `openai`, or `ollama`. `openai` calls the OpenAI-compatible
+  `POST {EMBEDDING_BASE_URL}/embeddings` without a `dimensions` parameter (model default must be
+  1024, e.g. DashScope `text-embedding-v3` on `https://dashscope.aliyuncs.com/compatible-mode/v1`).
+  Switching the embedding model requires re-vectorizing existing documents.
+- `RERANKER_PROVIDER` accepts `local` (default; flat `{model, query, documents, top_n}` request,
+  top-level `results` response), `openai` (remote flat protocol; requires `RERANKER_API_KEY` and
+  `RERANKER_MODEL`), or `dashscope` (native `qwen3-rerank`: `{model, input: {query, documents},
+  parameters: {top_n, return_documents: false}}` request, `output.results` response). `RERANKER_URL`
+  is the full endpoint URL. `RERANKER_API_KEY` is sent as `Authorization: Bearer` when non-empty and
+  otherwise falls back to `EMBEDDING_API_KEY`. `RERANKER_MODEL` empty uses the provider default
+  (local `qllama/bge-reranker-v2-m3`, dashscope `qwen3-rerank`). Any failure degrades to `HYBRID_RRF`.
 - Error codes use HTTP status numbers; upload failures additionally use 413 (file too large,
   max 100MB) and 415 (unsupported file type, only PDF/DOCX).
 - MySQL in local dev: connect as `root` with `MYSQL_PASSWORD` from `.env` (docker-compose only sets
@@ -183,7 +194,7 @@ Rewrite failure or unusable output falls back to the original question. Default 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/v1/system/settings` | Read-only view of the current process configuration for the admin system settings page: server limits, engine architecture, chat/retrieval parameters and feature flags, LLM/embedding/reranker settings, storage paths, datasource host/port/database and live `UP`/`DOWN` status. Secrets (passwords, API keys) are never returned; only `apiKeyConfigured`/`configured` booleans. URLs are stripped of credentials/query strings. Returns `ApiResponse<SystemSettingsResponse>` |
-| GET | `/api/v1/health` | Connectivity probe: `status` is `UP` when MySQL and PostgreSQL are both reachable (`DEGRADED` otherwise); `mysql`/`postgres` carry `status` (+ `error` when down); `llm` reports `configured`/`status`; `embedding` reports `provider`/`configured`/`status` (local `ollama` TCP reachability `UP`/`DOWN`, remote `CONFIGURED`, or `SKIPPED`); `reranker` reports `configured`/`status` (`UP`/`DOWN`/`SKIPPED`); `warnings` lists dependency hints with sanitized URLs |
+| GET | `/api/v1/health` | Connectivity probe: `status` is `UP` when MySQL and PostgreSQL are both reachable (`DEGRADED` otherwise); `mysql`/`postgres` carry `status` (+ `error` when down); `llm` reports `configured`/`status`; `embedding` reports `provider`/`configured`/`status` (local `ollama` TCP reachability `UP`/`DOWN`, remote `CONFIGURED`, or `SKIPPED`); `reranker` reports `configured`/`provider`/`model`/`apiKeyConfigured`/`status` (local `UP`/`DOWN` via TCP probe; cloud providers `dashscope`/`openai` `CONFIGURED` when URL + model + key are complete, no TCP probe; `SKIPPED` otherwise); `warnings` lists dependency hints with sanitized URLs |
 
 ### Dashboard
 
