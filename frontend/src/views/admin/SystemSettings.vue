@@ -254,8 +254,15 @@ onMounted(load)
               </Tag>
             </div>
             <dl class="kv-list">
+              <div><dt>Provider</dt><dd class="mono">{{ settings.reranker.provider || 'local' }}</dd></div>
               <div><dt>模型</dt><dd class="mono">{{ settings.reranker.model || '—' }}</dd></div>
               <div><dt>Endpoint</dt><dd class="mono">{{ settings.reranker.url || '—' }}</dd></div>
+              <div>
+                <dt>API Key</dt>
+                <dd>
+                  {{ stateText(settings.reranker.apiKeyConfigured, '已配置', '未设置') }}
+                </dd>
+              </div>
               <div>
                 <dt>连接超时</dt><dd>{{ formatMs(settings.reranker.connectTimeoutMs) }}</dd>
               </div>

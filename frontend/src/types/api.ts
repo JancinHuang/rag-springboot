@@ -210,8 +210,10 @@ export interface SystemSettingsResponse {
   }
   reranker: {
     configured: boolean
+    provider: string
     model: string
     url: string
+    apiKeyConfigured: boolean
     connectTimeoutMs: number
     readTimeoutMs: number
   }
