@@ -60,6 +60,7 @@ public class SystemSettingsService {
     private final String embeddingBaseUrl;
     private final String embeddingApiKey;
     private final String rerankerUrl;
+    private final String rerankerApiKey;
     private final String mysqlHost;
     private final String mysqlPort;
     private final String mysqlDb;
@@ -89,6 +90,7 @@ public class SystemSettingsService {
             @Value("${EMBEDDING_BASE_URL:}") String embeddingBaseUrl,
             @Value("${EMBEDDING_API_KEY:}") String embeddingApiKey,
             @Value("${RERANKER_URL:}") String rerankerUrl,
+            @Value("${RERANKER_API_KEY:}") String rerankerApiKey,
             @Value("${MYSQL_HOST:127.0.0.1}") String mysqlHost,
             @Value("${MYSQL_PORT:3306}") String mysqlPort,
             @Value("${MYSQL_DB:rag_meta}") String mysqlDb,
@@ -116,6 +118,7 @@ public class SystemSettingsService {
         this.embeddingBaseUrl = trim(embeddingBaseUrl);
         this.embeddingApiKey = trim(embeddingApiKey);
         this.rerankerUrl = trim(rerankerUrl);
+        this.rerankerApiKey = trim(rerankerApiKey);
         this.mysqlHost = trim(mysqlHost);
         this.mysqlPort = trim(mysqlPort);
         this.mysqlDb = trim(mysqlDb);
@@ -178,7 +181,7 @@ public class SystemSettingsService {
         retrieval.setModes(modes);
         Map<String, Boolean> features = new LinkedHashMap<>();
         features.put("queryRewrite", chatProperties.isQueryRewriteEnabled());
-        features.put("rerank", !rerankerUrl.isEmpty());
+        features.put("rerank", isRerankerConfigured());
         features.put("citation", true);
         features.put("suggestedQuestions", true);
         features.put("feedback", true);
@@ -216,11 +219,24 @@ public class SystemSettingsService {
         return embedding;
     }
 
+    private boolean isRerankerConfigured() {
+        if (rerankerUrl.isEmpty()) {
+            return false;
+        }
+        if (rerankerProperties.isLocal()) {
+            return true;
+        }
+        return !rerankerProperties.resolvedModel().isEmpty()
+                && !RerankerProperties.resolveApiKey(rerankerApiKey, embeddingApiKey).isEmpty();
+    }
+
     private RerankerSettings buildReranker() {
         RerankerSettings reranker = new RerankerSettings();
-        reranker.setConfigured(!rerankerUrl.isEmpty());
-        reranker.setModel(rerankerProperties.getModel());
+        reranker.setConfigured(isRerankerConfigured());
+        reranker.setProvider(rerankerProperties.getProvider());
+        reranker.setModel(rerankerProperties.resolvedModel());
         reranker.setUrl(sanitizeUrl(rerankerUrl));
+        reranker.setApiKeyConfigured(!RerankerProperties.resolveApiKey(rerankerApiKey, embeddingApiKey).isEmpty());
         reranker.setConnectTimeoutMs(rerankerProperties.getConnectTimeoutMs());
         reranker.setReadTimeoutMs(rerankerProperties.getReadTimeoutMs());
         return reranker;

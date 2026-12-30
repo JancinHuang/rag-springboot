@@ -50,30 +50,42 @@ def read_env(path):
     return env
 
 
-def read_reranker_model(application_yml):
-    """Read app.reranker.model from application.yml without a YAML dependency.
+def read_reranker_model(application_yml, env=None, provider="local"):
+    """Resolve the reranker model the backend actually sends.
 
-    The runner records the model the backend actually sends; the value lives in the
-    application config, not in an env var, so it is parsed from the YAML block.
+    Priority: RERANKER_MODEL from .env; then a literal app.reranker.model in
+    application.yml; finally the provider default (local / dashscope). The yml value
+    may be a ${RERANKER_MODEL:} placeholder, which is ignored in favour of the default.
     """
-    if not os.path.isfile(application_yml):
-        return ""
-    reranker_indent = None
-    with open(application_yml, encoding="utf-8") as fh:
-        for line in fh:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            indent = len(line) - len(line.lstrip(" "))
-            if stripped == "reranker:":
-                reranker_indent = indent
-                continue
-            if reranker_indent is not None:
-                if indent <= reranker_indent:
-                    reranker_indent = None
+    env = env or {}
+    env_model = (env.get("RERANKER_MODEL", "") or "").strip()
+    if env_model:
+        return env_model
+    parsed = ""
+    if os.path.isfile(application_yml):
+        reranker_indent = None
+        with open(application_yml, encoding="utf-8") as fh:
+            for line in fh:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
                     continue
-                if stripped.startswith("model:"):
-                    return stripped.split(":", 1)[1].strip().strip('"').strip("'")
+                indent = len(line) - len(line.lstrip(" "))
+                if stripped == "reranker:":
+                    reranker_indent = indent
+                    continue
+                if reranker_indent is not None:
+                    if indent <= reranker_indent:
+                        reranker_indent = None
+                        continue
+                    if stripped.startswith("model:"):
+                        parsed = stripped.split(":", 1)[1].strip().strip('"').strip("'")
+                        break
+    if parsed and "${" not in parsed:
+        return parsed
+    if provider == "dashscope":
+        return "qwen3-rerank"
+    if provider == "local":
+        return "qllama/bge-reranker-v2-m3"
     return ""
 
 
@@ -174,8 +186,10 @@ def main():
     provider = env.get("EMBEDDING_PROVIDER", "") or "placeholder"
     model = env.get("EMBEDDING_MODEL", "")
     reranker_url = env.get("RERANKER_URL", "")
-    reranker_model = read_reranker_model(os.path.join(
-        repo_root, "backend", "src", "main", "resources", "application.yml"))
+    reranker_provider = (env.get("RERANKER_PROVIDER", "") or "local").strip().lower() or "local"
+    reranker_model = read_reranker_model(
+        os.path.join(repo_root, "backend", "src", "main", "resources", "application.yml"),
+        env=env, provider=reranker_provider)
 
     if provider == "placeholder":
         print("REFUSING TO RUN: EMBEDDING_PROVIDER=placeholder (vectors are synthetic).", file=sys.stderr)
@@ -310,6 +324,7 @@ def main():
         "embeddingModel": model,
         "embeddingDim": EMBEDDING_DIM,
         "reranker": {
+            "provider": reranker_provider,
             "url": reranker_url,
             "model": reranker_model,
             "configured": bool(reranker_url),

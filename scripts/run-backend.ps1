@@ -1,5 +1,6 @@
 # scripts/run-backend.ps1
-# Loads the 10 datasource variables (required) plus the 4 embedding variables, RERANKER_URL and
+# Loads the 10 datasource variables (required) plus the 4 embedding variables, the reranker
+# variables (RERANKER_URL, RERANKER_PROVIDER, RERANKER_API_KEY, RERANKER_MODEL) and
 # the LLM variables (LLM_MODEL, LLM_BASE_URL, LLM_API_KEY; optional, may be empty: embedding
 # falls back to placeholder mode, reranker falls back to HYBRID_RRF, empty LLM config means
 # chat streaming is unavailable) from <repo-root>/.env into this process as environment
@@ -24,8 +25,9 @@ $embedding = @(
     'EMBEDDING_PROVIDER', 'EMBEDDING_BASE_URL', 'EMBEDDING_API_KEY', 'EMBEDDING_MODEL'
 )
 
-# Optional reranker endpoint; empty/unset means rerank requests fall back to HYBRID_RRF.
-$reranker = @('RERANKER_URL')
+# Optional reranker settings (provider local/openai/dashscope, endpoint, key, model);
+# empty/unset RERANKER_URL means rerank requests fall back to HYBRID_RRF.
+$reranker = @('RERANKER_URL', 'RERANKER_PROVIDER', 'RERANKER_API_KEY', 'RERANKER_MODEL')
 
 # Optional chat LLM settings; empty/unset means chat streaming is unavailable.
 $llm = @('LLM_MODEL', 'LLM_BASE_URL', 'LLM_API_KEY')

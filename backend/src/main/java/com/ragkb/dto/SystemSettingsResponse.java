@@ -416,8 +416,10 @@ public class SystemSettingsResponse {
 
     public static class RerankerSettings {
         private boolean configured;
+        private String provider;
         private String model;
         private String url;
+        private boolean apiKeyConfigured;
         private int connectTimeoutMs;
         private int readTimeoutMs;
 
@@ -427,6 +429,22 @@ public class SystemSettingsResponse {
 
         public void setConfigured(boolean configured) {
             this.configured = configured;
+        }
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public boolean isApiKeyConfigured() {
+            return apiKeyConfigured;
+        }
+
+        public void setApiKeyConfigured(boolean apiKeyConfigured) {
+            this.apiKeyConfigured = apiKeyConfigured;
         }
 
         public String getModel() {

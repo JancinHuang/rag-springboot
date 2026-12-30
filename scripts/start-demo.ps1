@@ -1,7 +1,9 @@
 ﻿# scripts/start-demo.ps1
 # One-command local demo bootstrap for Windows:
-#   1. Ollama (11434)              - starts `ollama serve` if not listening
+#   1. Ollama (11434)              - starts `ollama serve` if not listening (skipped when
+#                                    EMBEDDING_PROVIDER=openai, i.e. cloud embeddings)
 #   2. tiebreak reranker (11435)   - starts tiebreak with the Ollama GGUF model if not listening
+#                                    (skipped when RERANKER_PROVIDER is cloud: dashscope/openai)
 #   3. backend (8080)              - runs scripts/run-backend.ps1 (loads .env, mvn spring-boot:run)
 #   4. frontend (5173)             - runs `npm run dev` in frontend/
 #   5. polls /api/v1/health until databases + local dependencies are ready
@@ -41,14 +43,38 @@ function Wait-Port {
     return $false
 }
 
+function Get-EnvValue {
+    param([string]$Key)
+    # Reads one non-secret key from <repo-root>/.env (used only for provider switches).
+    $envFile = Join-Path $repoRoot '.env'
+    if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { return '' }
+    foreach ($line in Get-Content -LiteralPath $envFile) {
+        $trimmed = $line.Trim()
+        if ($trimmed -eq '' -or $trimmed.StartsWith('#')) { continue }
+        $eq = $trimmed.IndexOf('=')
+        if ($eq -lt 1) { continue }
+        if ($trimmed.Substring(0, $eq).Trim() -eq $Key) {
+            $value = $trimmed.Substring($eq + 1).Trim().Trim('"').Trim("'")
+            return $value
+        }
+    }
+    return ''
+}
+
+$embeddingProvider = (Get-EnvValue 'EMBEDDING_PROVIDER').ToLowerInvariant()
+$rerankerProvider = (Get-EnvValue 'RERANKER_PROVIDER').ToLowerInvariant()
+if ($rerankerProvider -eq '') { $rerankerProvider = 'local' }
+
 function Get-BackendHealth {
     $raw = & curl.exe --noproxy '*' -s --max-time 3 'http://127.0.0.1:8080/api/v1/health' 2>$null
     if (-not $raw) { return $null }
     try { return ($raw | ConvertFrom-Json).data } catch { return $null }
 }
 
-# 1. Ollama (embedding bge-m3)
-if (-not (Test-Port -Port 11434)) {
+# 1. Ollama (embedding bge-m3) - not needed when embeddings come from a cloud API
+if ($embeddingProvider -eq 'openai') {
+    Write-Host ("[skip] Ollama (EMBEDDING_PROVIDER={0}, cloud embedding API)" -f $embeddingProvider)
+} elseif (-not (Test-Port -Port 11434)) {
     Write-Host '[start] Ollama (11434) ...'
     try {
         Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden -ErrorAction Stop | Out-Null
@@ -60,9 +86,11 @@ if (-not (Test-Port -Port 11434)) {
     Write-Host '[ok] Ollama (11434) already running'
 }
 
-# 2. tiebreak reranker (Ollama GGUF model via --ollama)
+# 2. tiebreak reranker (Ollama GGUF model via --ollama) - not needed for cloud rerankers
 if ($SkipReranker) {
     Write-Host '[skip] Reranker'
+} elseif ($rerankerProvider -ne 'local') {
+    Write-Host ("[skip] tiebreak Reranker (RERANKER_PROVIDER={0}, cloud reranker API)" -f $rerankerProvider)
 } elseif (Test-Port -Port 11435) {
     Write-Host '[ok] Reranker (11435) already running'
 } elseif (-not (Test-Path -LiteralPath $TiebreakPath)) {

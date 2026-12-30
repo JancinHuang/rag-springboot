@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ragkb.chat.LlmClient;
 import com.ragkb.common.ApiResponse;
+import com.ragkb.config.RerankerProperties;
 
 /**
  * Connectivity probe for the two local databases plus lightweight dependency checks
@@ -36,7 +37,10 @@ public class HealthController {
     private final String embeddingProvider;
     private final String embeddingBaseUrl;
     private final String embeddingModel;
+    private final String embeddingApiKey;
+    private final RerankerProperties rerankerProperties;
     private final String rerankerUrl;
+    private final String rerankerApiKey;
 
     public HealthController(@Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate,
                             @Qualifier("postgresJdbcTemplate") JdbcTemplate postgresJdbcTemplate,
@@ -44,14 +48,20 @@ public class HealthController {
                             @Value("${EMBEDDING_PROVIDER:placeholder}") String embeddingProvider,
                             @Value("${EMBEDDING_BASE_URL:}") String embeddingBaseUrl,
                             @Value("${EMBEDDING_MODEL:}") String embeddingModel,
-                            @Value("${RERANKER_URL:}") String rerankerUrl) {
+                            @Value("${EMBEDDING_API_KEY:}") String embeddingApiKey,
+                            RerankerProperties rerankerProperties,
+                            @Value("${RERANKER_URL:}") String rerankerUrl,
+                            @Value("${RERANKER_API_KEY:}") String rerankerApiKey) {
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
         this.postgresJdbcTemplate = postgresJdbcTemplate;
         this.llmClient = llmClient;
         this.embeddingProvider = embeddingProvider;
         this.embeddingBaseUrl = embeddingBaseUrl;
         this.embeddingModel = embeddingModel;
+        this.embeddingApiKey = embeddingApiKey;
+        this.rerankerProperties = rerankerProperties == null ? new RerankerProperties() : rerankerProperties;
         this.rerankerUrl = rerankerUrl;
+        this.rerankerApiKey = rerankerApiKey;
     }
 
     @GetMapping("/health")
@@ -99,17 +109,40 @@ public class HealthController {
         }
         embedding.put("status", embeddingStatus);
 
+        String rerankerProvider = rerankerProperties.getProvider();
+        boolean rerankerLocal = rerankerProperties.isLocal();
+        String rerankerModel = rerankerProperties.resolvedModel();
+        String rerankerKey = RerankerProperties.resolveApiKey(rerankerApiKey, embeddingApiKey);
+        boolean rerankerApiKeyConfigured = !trim(rerankerKey).isEmpty();
         Map<String, Object> reranker = new LinkedHashMap<>();
-        boolean rerankerConfigured = !trim(rerankerUrl).isEmpty();
+        boolean rerankerConfigured;
+        if (rerankerLocal) {
+            rerankerConfigured = !trim(rerankerUrl).isEmpty();
+        } else {
+            rerankerConfigured = !trim(rerankerUrl).isEmpty()
+                    && !trim(rerankerModel).isEmpty()
+                    && rerankerApiKeyConfigured;
+        }
         reranker.put("configured", rerankerConfigured);
+        reranker.put("provider", rerankerProvider);
+        reranker.put("model", rerankerModel);
+        reranker.put("apiKeyConfigured", rerankerApiKeyConfigured);
         String rerankerStatus;
-        if (rerankerConfigured) {
+        if (rerankerConfigured && rerankerLocal) {
+            // Local service: lightweight TCP reachability probe.
             rerankerStatus = probeTcp(rerankerUrl) ? "UP" : "DOWN";
             if ("DOWN".equals(rerankerStatus)) {
                 warnings.add("Reranker is unreachable at " + sanitizeUrl(rerankerUrl));
             }
+        } else if (rerankerConfigured) {
+            // Cloud provider: no TCP probe, report CONFIGURED once url/model/key are present.
+            rerankerStatus = "CONFIGURED";
         } else {
             rerankerStatus = "SKIPPED";
+            if (!rerankerLocal) {
+                warnings.add("Reranker is not fully configured (provider=" + rerankerProvider
+                        + "; set RERANKER_URL, RERANKER_MODEL and RERANKER_API_KEY or EMBEDDING_API_KEY)");
+            }
         }
         reranker.put("status", rerankerStatus);
 

@@ -48,14 +48,20 @@ app:
     # Root directory for uploaded documents (application property, not an env var).
     root: ./data/uploads
   reranker:
-    # Cross-encoder reranker timeouts (application properties, not env vars).
+    # Cross-encoder reranker settings. provider/model come from RERANKER_PROVIDER /
+    # RERANKER_MODEL (see .env.example); RERANKER_URL and RERANKER_API_KEY (falling back
+    # to EMBEDDING_API_KEY) are read by RerankerClientConfig.
+    #   provider=local     - local tiebreak flat protocol ({model, query, documents, top_n})
+    #   provider=openai    - remote OpenAI-compatible flat protocol (key + model required)
+    #   provider=dashscope - DashScope native qwen3-rerank ({input, parameters} -> output.results)
+    provider: ${RERANKER_PROVIDER:local}
+    # Empty falls back to the provider default (local: qllama/bge-reranker-v2-m3,
+    # dashscope: qwen3-rerank; openai requires an explicit RERANKER_MODEL).
+    model: ${RERANKER_MODEL:}
     # The local bge-reranker-v2-m3 service needs several seconds per batch of 20
     # x 300-char child chunks, so the read timeout is well above the DashScope default.
     connect-timeout-ms: 3000
     read-timeout-ms: 30000
-    # Reranker model name sent in the request body; empty keeps RerankerClient's built-in default.
-    # The endpoint rejects names it cannot serve (e.g. DashScope's qwen3-rerank on a local service).
-    model: qllama/bge-reranker-v2-m3
   chat:
     # SSE emitter timeout for /api/v1/chat/stream (application property, not an env var).
     sse-timeout-ms: 120000

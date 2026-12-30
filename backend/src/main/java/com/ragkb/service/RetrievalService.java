@@ -193,7 +193,7 @@ public class RetrievalService {
             return new RerankOutcome(rrfCandidates, 0L);
         }
         if (!rerankerClient.isConfigured()) {
-            log.warn("RERANKER_URL is not configured; falling back to HYBRID_RRF");
+            log.warn("Reranker is not configured (provider={}); falling back to HYBRID_RRF", rerankerClient.provider());
             return new RerankOutcome(rrfCandidates, 0L);
         }
         long startNanos = System.nanoTime();
