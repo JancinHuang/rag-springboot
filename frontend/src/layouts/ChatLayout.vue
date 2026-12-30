@@ -2,7 +2,9 @@
 import {
   ArrowLeftIcon,
   ChatIcon,
+  CloseIcon,
   MenuFoldIcon,
+  MenuIcon,
   MenuUnfoldIcon,
   MoonIcon,
   MoreIcon,
@@ -23,7 +25,7 @@ import {
   Skeleton,
   Tooltip,
 } from 'tdesign-vue-next'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
 import * as conversationApi from '@/api/conversation'
@@ -96,6 +98,60 @@ function toggleSidebar(): void {
   }
 }
 
+// Mobile (< 768px): the history sidebar becomes an overlay drawer. Its open state is
+// independent of the desktop collapse preference stored above.
+const MOBILE_QUERY = '(max-width: 767px)'
+const layoutRef = ref<HTMLElement | null>(null)
+const isMobile = ref(false)
+const mobileNavOpen = ref(false)
+let mobileQuery: MediaQueryList | null = null
+
+function syncViewportHeight(): void {
+  const el = layoutRef.value
+  if (!el) return
+  if (isMobile.value && window.visualViewport) {
+    // Follow the visual viewport so the composer stays above the on-screen keyboard.
+    el.style.setProperty('--chat-vh', `${Math.round(window.visualViewport.height)}px`)
+  } else {
+    el.style.removeProperty('--chat-vh')
+  }
+}
+
+function handleMobileQueryChange(event: MediaQueryListEvent): void {
+  isMobile.value = event.matches
+  if (!event.matches) {
+    mobileNavOpen.value = false
+  }
+  syncViewportHeight()
+}
+
+onMounted(() => {
+  mobileQuery = window.matchMedia(MOBILE_QUERY)
+  isMobile.value = mobileQuery.matches
+  mobileQuery.addEventListener('change', handleMobileQueryChange)
+  syncViewportHeight()
+  window.visualViewport?.addEventListener('resize', syncViewportHeight)
+  window.addEventListener('resize', syncViewportHeight)
+})
+
+onUnmounted(() => {
+  mobileQuery?.removeEventListener('change', handleMobileQueryChange)
+  window.visualViewport?.removeEventListener('resize', syncViewportHeight)
+  window.removeEventListener('resize', syncViewportHeight)
+})
+
+const sidebarHidden = computed<boolean>(() =>
+  isMobile.value ? !mobileNavOpen.value : sidebarCollapsed.value,
+)
+
+function closeMobileNav(): void {
+  mobileNavOpen.value = false
+  if (isMobile.value) {
+    // Drop focus from the history list so reopening the drawer starts from the top.
+    ;(document.activeElement as HTMLElement | null)?.blur()
+  }
+}
+
 function goAdmin(): void {
   void router.push('/admin/knowledge-bases')
 }
@@ -105,6 +161,7 @@ function startNewChat(): void {
     MessagePlugin.info('正在回答中，请稍候')
     return
   }
+  closeMobileNav()
   chatStore.startNewChat()
   if (route.path !== '/chat') {
     void router.push('/chat')
@@ -121,6 +178,7 @@ function handleSelectConversation(conversation: ConversationResponse): void {
     return
   }
   if (chatStore.sessionId === conversation.id) {
+    closeMobileNav()
     if (route.params.sessionId !== conversation.id) {
       void router.push(conversationPath(conversation.id))
     }
@@ -129,6 +187,7 @@ function handleSelectConversation(conversation: ConversationResponse): void {
   void (async () => {
     try {
       await chatStore.openSession(conversation.id)
+      closeMobileNav()
       if (route.params.sessionId !== conversation.id) {
         void router.push(conversationPath(conversation.id))
       }
@@ -296,11 +355,21 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="chat-layout">
+  <div ref="layoutRef" class="chat-layout">
+    <div
+      v-if="mobileNavOpen"
+      class="chat-sidebar-overlay"
+      aria-hidden="true"
+      @click="closeMobileNav"
+    />
+
     <aside
       class="chat-sidebar"
-      :class="{ 'chat-sidebar--collapsed': sidebarCollapsed }"
-      :aria-hidden="sidebarCollapsed"
+      :class="{
+        'chat-sidebar--collapsed': sidebarCollapsed,
+        'chat-sidebar--mobile-open': mobileNavOpen,
+      }"
+      :aria-hidden="sidebarHidden"
     >
       <div class="chat-sidebar__inner">
         <div class="chat-sidebar__logo">
@@ -317,6 +386,15 @@ onMounted(async () => {
               <template #icon><MenuFoldIcon /></template>
             </Button>
           </Tooltip>
+          <Button
+            variant="text"
+            shape="square"
+            class="chat-sidebar__close"
+            aria-label="关闭历史对话菜单"
+            @click="closeMobileNav"
+          >
+            <template #icon><CloseIcon /></template>
+          </Button>
         </div>
 
         <div class="chat-sidebar__body">
@@ -423,7 +501,18 @@ onMounted(async () => {
     <div class="chat-layout__main">
       <header class="chat-header">
         <div class="chat-header__left">
-          <Tooltip v-if="sidebarCollapsed" content="展开侧边栏">
+          <Button
+            v-if="isMobile"
+            shape="square"
+            variant="text"
+            class="chat-header__hamburger"
+            aria-label="打开历史对话菜单"
+            :aria-expanded="mobileNavOpen"
+            @click="mobileNavOpen = true"
+          >
+            <template #icon><MenuIcon /></template>
+          </Button>
+          <Tooltip v-if="!isMobile && sidebarCollapsed" content="展开侧边栏">
             <Button
               shape="circle"
               variant="text"
@@ -435,7 +524,7 @@ onMounted(async () => {
             </Button>
           </Tooltip>
           <Breadcrumb class="chat-header__breadcrumb">
-            <BreadcrumbItem to="/chat">对话端</BreadcrumbItem>
+            <BreadcrumbItem v-if="!isMobile" to="/chat">对话端</BreadcrumbItem>
             <BreadcrumbItem>{{ chatBreadcrumbTitle }}</BreadcrumbItem>
           </Breadcrumb>
         </div>
@@ -459,9 +548,14 @@ onMounted(async () => {
               </span>
             </Tooltip>
           </div>
-          <Button variant="text" @click="goAdmin">
+          <Button
+            variant="text"
+            class="chat-header__admin-btn"
+            aria-label="返回管理端"
+            @click="goAdmin"
+          >
             <template #icon><ArrowLeftIcon /></template>
-            返回管理端
+            <span class="chat-header__admin-text">返回管理端</span>
           </Button>
           <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
             <Button
@@ -790,5 +884,171 @@ onMounted(async () => {
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+.chat-sidebar__close {
+  display: none;
+}
+
+/* Tablet (768-1023px): keep the header and composer within the narrower main area. */
+@media (max-width: 1023px) and (min-width: 768px) {
+  .chat-header {
+    gap: 12px;
+    padding: 0 16px;
+  }
+
+  .chat-header__kb {
+    margin-right: 0;
+  }
+
+  .chat-header__kb-label {
+    display: none;
+  }
+
+  .chat-header__kb-select {
+    width: 150px;
+  }
+}
+
+/* Phone (< 768px): history sidebar becomes an overlay drawer; the layout follows
+   the dynamic viewport height so the composer stays above the mobile keyboard. */
+@media (max-width: 767px) {
+  .chat-layout {
+    height: 100dvh;
+    height: var(--chat-vh, 100dvh);
+    overflow: hidden;
+  }
+
+  .chat-sidebar,
+  .chat-sidebar--collapsed {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1001;
+    flex: none;
+    width: min(300px, 84vw);
+    border-right: 1px solid var(--td-component-border);
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(-100%);
+    transition:
+      transform 0.25s ease,
+      visibility 0s linear 0.25s;
+  }
+
+  .chat-sidebar--mobile-open {
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateX(0);
+    box-shadow: 4px 0 24px rgb(0 0 0 / 18%);
+    transition:
+      transform 0.25s ease,
+      visibility 0s linear 0s;
+  }
+
+  .chat-sidebar__inner,
+  .chat-sidebar--collapsed .chat-sidebar__inner {
+    width: 100%;
+    opacity: 1;
+    transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    transition: none;
+  }
+
+  .chat-sidebar-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background-color: var(--td-mask-active);
+  }
+
+  .chat-sidebar__collapse {
+    display: none;
+  }
+
+  .chat-sidebar__close {
+    display: inline-flex;
+    flex: none;
+    margin-left: auto;
+  }
+
+  .chat-sidebar__logo {
+    height: calc(56px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 12px 0 16px;
+  }
+
+  .chat-sidebar__body {
+    padding: 10px;
+  }
+
+  /* Touch devices have no hover: keep the per-conversation menu reachable. */
+  .chat-history__more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .chat-header {
+    gap: 8px;
+    height: calc(52px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 8px 0 10px;
+  }
+
+  .chat-header__left {
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .chat-header__hamburger {
+    flex: none;
+  }
+
+  .chat-header__expand {
+    display: none;
+  }
+
+  .chat-header__breadcrumb {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .chat-header__breadcrumb :deep(.t-breadcrumb__item) {
+    min-width: 0;
+  }
+
+  .chat-header__breadcrumb :deep(.t-breadcrumb__item:last-child .t-breadcrumb__inner) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chat-header__actions {
+    gap: 2px;
+  }
+
+  .chat-header__kb {
+    gap: 0;
+    margin-right: 0;
+  }
+
+  .chat-header__kb-label {
+    display: none;
+  }
+
+  .chat-header__kb-select {
+    width: 108px;
+  }
+
+  .chat-header__admin-text {
+    display: none;
+  }
+
+  .chat-header__admin-btn {
+    padding: 0 8px;
+  }
 }
 </style>

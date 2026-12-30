@@ -1199,4 +1199,134 @@ watch(
   line-height: 18px;
   text-align: center;
 }
+
+/* Phone (< 768px): compact transcript, and a composer pinned to the bottom that
+   respects the dynamic viewport height and the home-indicator safe area. */
+@media (max-width: 767px) {
+  .chat-messages {
+    padding: 16px 12px 12px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .chat-messages__list {
+    gap: 18px;
+  }
+
+  .chat-empty {
+    gap: 8px;
+    padding: 0 4px;
+  }
+
+  .chat-empty__badge {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 2px;
+    border-radius: 16px;
+    font-size: 24px;
+  }
+
+  .chat-empty__title {
+    font-size: 19px;
+    line-height: 26px;
+  }
+
+  .chat-empty__desc {
+    font-size: 13px;
+    line-height: 21px;
+  }
+
+  .chat-empty__hint {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .chat-msg-row {
+    gap: 8px;
+    max-width: 92%;
+  }
+
+  .chat-msg-row--user {
+    max-width: 88%;
+  }
+
+  .chat-msg__avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    font-size: 15px;
+  }
+
+  .chat-msg__bubble {
+    padding: 10px 12px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .chat-msg-row--user .chat-msg__bubble {
+    padding: 9px 12px;
+    border-radius: 12px 12px 4px 12px;
+  }
+
+  .chat-msg-row--assistant .chat-msg__bubble {
+    padding: 12px 14px;
+    border-radius: 12px 12px 12px 4px;
+  }
+
+  .chat-composer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: 6px 12px calc(10px + env(safe-area-inset-bottom));
+    background-color: var(--td-bg-color-page);
+  }
+
+  .chat-composer__box {
+    padding: 10px 12px 8px;
+    border-radius: 14px;
+  }
+
+  .chat-composer__input :deep(.t-textarea__inner) {
+    /* 16px avoids iOS Safari zooming into the textarea on focus. */
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  .chat-composer__bar {
+    gap: 8px;
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+
+  .chat-composer__toolbar {
+    flex: 1;
+    gap: 6px;
+  }
+
+  .chat-composer__label {
+    display: none;
+  }
+
+  .chat-composer__select {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .chat-composer__hint {
+    display: none;
+  }
+
+  .chat-composer__send,
+  .chat-composer__stop {
+    min-width: 68px;
+    height: 36px;
+  }
+
+  .chat-composer__disclaimer {
+    margin-top: 6px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+}
 </style>

@@ -355,7 +355,8 @@ onMounted(load)
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin-bottom: 10px;
 }
 

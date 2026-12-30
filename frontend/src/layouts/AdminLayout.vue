@@ -2,11 +2,13 @@
 import {
   BookOpenIcon,
   ChatIcon,
+  CloseIcon,
   DashboardIcon,
   FileSearchIcon,
   HistoryIcon,
   LightbulbIcon,
   MenuFoldIcon,
+  MenuIcon,
   MenuUnfoldIcon,
   MoonIcon,
   SearchIcon,
@@ -14,7 +16,7 @@ import {
   SunnyIcon,
   ThumbUpIcon,
 } from 'tdesign-icons-vue-next'
-import { computed, ref, type Component } from 'vue'
+import { computed, onMounted, onUnmounted, ref, type Component } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { Breadcrumb, BreadcrumbItem, Button, Menu, MenuItem, Tooltip } from 'tdesign-vue-next'
 
@@ -73,6 +75,7 @@ const breadcrumbItems = computed<Crumb[]>(() => {
 
 function handleMenuChange(value: unknown): void {
   const path = String(value)
+  closeMobileNav()
   if (path !== route.path) {
     void router.push(path)
   }
@@ -106,14 +109,65 @@ function toggleSidebar(): void {
     // Persisting is best-effort; the toggle still works for this visit.
   }
 }
+
+// Mobile (< 768px): the sidebar leaves the layout flow and becomes an overlay drawer.
+// This state is deliberately separate from the desktop collapse preference above so
+// neither toggle changes the other.
+const MOBILE_QUERY = '(max-width: 767px)'
+const isMobile = ref(false)
+const mobileNavOpen = ref(false)
+let mobileQuery: MediaQueryList | null = null
+
+function handleMobileQueryChange(event: MediaQueryListEvent): void {
+  isMobile.value = event.matches
+  if (!event.matches) {
+    mobileNavOpen.value = false
+  }
+}
+
+onMounted(() => {
+  mobileQuery = window.matchMedia(MOBILE_QUERY)
+  isMobile.value = mobileQuery.matches
+  mobileQuery.addEventListener('change', handleMobileQueryChange)
+})
+
+onUnmounted(() => {
+  mobileQuery?.removeEventListener('change', handleMobileQueryChange)
+})
+
+// On phones the breadcrumb collapses to the current page title only.
+const visibleBreadcrumbItems = computed<Crumb[]>(() => {
+  if (isMobile.value) {
+    return pageTitle.value ? [{ label: pageTitle.value }] : []
+  }
+  return breadcrumbItems.value
+})
+
+const sidebarHidden = computed<boolean>(() =>
+  isMobile.value ? !mobileNavOpen.value : sidebarCollapsed.value,
+)
+
+function closeMobileNav(): void {
+  mobileNavOpen.value = false
+}
 </script>
 
 <template>
   <div class="admin-layout">
+    <div
+      v-if="mobileNavOpen"
+      class="admin-layout__drawer-overlay"
+      aria-hidden="true"
+      @click="closeMobileNav"
+    />
+
     <aside
       class="admin-layout__aside"
-      :class="{ 'admin-layout__aside--collapsed': sidebarCollapsed }"
-      :aria-hidden="sidebarCollapsed"
+      :class="{
+        'admin-layout__aside--collapsed': sidebarCollapsed,
+        'admin-layout__aside--mobile-open': mobileNavOpen,
+      }"
+      :aria-hidden="sidebarHidden"
     >
       <div class="admin-layout__aside-inner">
         <div class="admin-layout__logo">
@@ -130,6 +184,15 @@ function toggleSidebar(): void {
               <template #icon><MenuFoldIcon /></template>
             </Button>
           </Tooltip>
+          <Button
+            variant="text"
+            shape="square"
+            class="admin-layout__close"
+            aria-label="关闭导航菜单"
+            @click="closeMobileNav"
+          >
+            <template #icon><CloseIcon /></template>
+          </Button>
         </div>
         <Menu
           :value="activeMenu"
@@ -150,6 +213,16 @@ function toggleSidebar(): void {
     <div class="admin-layout__main">
       <header class="admin-layout__header">
         <div class="admin-layout__header-left">
+          <Button
+            shape="square"
+            variant="text"
+            class="admin-layout__hamburger"
+            aria-label="打开导航菜单"
+            :aria-expanded="mobileNavOpen"
+            @click="mobileNavOpen = true"
+          >
+            <template #icon><MenuIcon /></template>
+          </Button>
           <Tooltip v-if="sidebarCollapsed" content="展开侧边栏">
             <Button
               shape="circle"
@@ -163,7 +236,7 @@ function toggleSidebar(): void {
           </Tooltip>
           <Breadcrumb class="admin-layout__breadcrumb">
             <BreadcrumbItem
-              v-for="(item, index) in breadcrumbItems"
+              v-for="(item, index) in visibleBreadcrumbItems"
               :key="`${item.label}-${index}`"
               :to="item.to"
             >
@@ -173,9 +246,9 @@ function toggleSidebar(): void {
         </div>
 
         <div class="admin-layout__actions">
-          <Button variant="text" @click="goChat">
+          <Button variant="text" class="admin-layout__chat-btn" aria-label="进入对话端" @click="goChat">
             <template #icon><ChatIcon /></template>
-            进入对话端
+            <span class="admin-layout__chat-text">进入对话端</span>
           </Button>
           <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
             <Button
@@ -330,5 +403,118 @@ function toggleSidebar(): void {
 .admin-layout__content {
   flex: 1;
   overflow-y: auto;
+}
+
+/* Mobile-only chrome: hidden on tablet and desktop. */
+.admin-layout__hamburger,
+.admin-layout__close,
+.admin-layout__drawer-overlay {
+  display: none;
+}
+
+/* Breakpoints: desktop >= 1024px, tablet 768-1023px, phone < 768px. */
+@media (max-width: 767px) {
+  .admin-layout__aside,
+  .admin-layout__aside--collapsed {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1001;
+    flex: none;
+    width: min(300px, 84vw);
+    border-right: 1px solid var(--td-component-border);
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(-100%);
+    transition:
+      transform 0.25s ease,
+      visibility 0s linear 0.25s;
+  }
+
+  .admin-layout__aside--mobile-open {
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateX(0);
+    box-shadow: 4px 0 24px rgb(0 0 0 / 18%);
+    transition:
+      transform 0.25s ease,
+      visibility 0s linear 0s;
+  }
+
+  .admin-layout__aside-inner,
+  .admin-layout__aside--collapsed .admin-layout__aside-inner {
+    width: 100%;
+    opacity: 1;
+    transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    transition: none;
+  }
+
+  .admin-layout__drawer-overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background-color: var(--td-mask-active);
+  }
+
+  .admin-layout__collapse,
+  .admin-layout__expand {
+    display: none;
+  }
+
+  .admin-layout__hamburger,
+  .admin-layout__close {
+    display: inline-flex;
+    flex: none;
+    margin-left: auto;
+  }
+
+  .admin-layout__header {
+    gap: 8px;
+    height: calc(52px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 12px 0;
+  }
+
+  .admin-layout__logo {
+    height: calc(56px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .admin-layout__header-left {
+    flex: 1;
+    gap: 4px;
+  }
+
+  .admin-layout__breadcrumb {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .admin-layout__breadcrumb :deep(.t-breadcrumb__item) {
+    min-width: 0;
+  }
+
+  .admin-layout__breadcrumb :deep(.t-breadcrumb__item:last-child .t-breadcrumb__inner) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .admin-layout__actions {
+    flex: none;
+    gap: 2px;
+  }
+
+  .admin-layout__chat-text {
+    display: none;
+  }
+
+  .admin-layout__content {
+    -webkit-overflow-scrolling: touch;
+  }
 }
 </style>

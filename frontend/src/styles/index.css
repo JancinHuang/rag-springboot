@@ -58,7 +58,7 @@ a {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .kb-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -213,4 +213,126 @@ a {
 .markdown-body th {
   background-color: var(--td-bg-color-secondarycontainer);
   font-weight: 600;
+}
+
+
+/* ---------------------------------------------------------------------------
+   Responsive breakpoints (layout only):
+   desktop >= 1024px (unchanged), tablet 768-1023px, phone < 768px.
+   The phone rules below only adjust sizing and overflow; they never change
+   data or behaviour.
+   --------------------------------------------------------------------------- */
+@media (max-width: 767px) {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  html,
+  body,
+  #app {
+    height: 100dvh;
+  }
+
+  body {
+    font-size: 14px;
+  }
+
+  .page {
+    padding: 12px;
+  }
+
+  .page__title {
+    margin-bottom: 6px;
+    font-size: 18px;
+    line-height: 26px;
+  }
+
+  .page__desc {
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  /* Touch-friendly buttons: keep >= 40px targets for default buttons and
+     32px for compact table/icon buttons, while preserving square/circle ratios. */
+  .t-button {
+    height: 40px;
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .t-button.t-size-s {
+    height: 32px;
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .t-button--shape-square:not(.t-size-s):not(.t-size-l),
+  .t-button--shape-circle:not(.t-size-s):not(.t-size-l) {
+    width: 40px;
+    padding: 0;
+  }
+
+  .t-button--shape-square.t-size-s,
+  .t-button--shape-circle.t-size-s {
+    width: 32px;
+    padding: 0;
+  }
+
+  /* Tables scroll horizontally inside their own container instead of
+     widening the page. */
+  .t-table {
+    max-width: 100%;
+  }
+
+  .t-table__content {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Hide the total count so page-size select + pager fit on one row on phones. */
+  .t-pagination__total {
+    display: none;
+  }
+
+  /* Dialogs and drawers shrink to 90vw on phones (their widths are set inline
+     by TDesign, hence !important). */
+  .t-dialog__ctx .t-dialog__position {
+    padding: 16px 0;
+  }
+
+  .t-dialog {
+    width: 90vw !important;
+    max-width: 90vw !important;
+    max-height: calc(100dvh - 32px);
+    padding: 20px 16px;
+  }
+
+  .t-dialog__body {
+    max-height: calc(100dvh - 180px);
+  }
+
+  .t-dialog__header {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .t-drawer__content-wrapper {
+    width: 90vw !important;
+    max-width: 90vw !important;
+  }
+
+  .t-drawer__body {
+    padding: 12px;
+  }
+
+  .t-drawer__header {
+    min-height: 48px;
+    padding: 0 12px 0 16px;
+  }
+
+  .t-drawer__close-btn {
+    top: calc((48px - var(--td-comp-size-xs)) / 2);
+  }
 }
