@@ -49,6 +49,11 @@ For each query and each mode, call `POST /api/v1/retrieval/search` with the mode
 - **MRR**: mean over queries of `1 / rank` of the first relevant result (rank starts at 1); `0` if none in top K.
 - **Latency**: average `recall_ms`, `rerank_ms`, `total_ms` per query from API `telemetry`
   (and `ttft_ms` for streaming chat runs, reported separately).
+- **Rerank degradation**: when the reranker is not configured or fails, `HYBRID_RRF_RERANK` falls
+  back to the un-reranked RRF candidates (up to `topK` rows, `source="HYBRID"`, not truncated to
+  `rerankTopN`); `rerank_ms` records the failed attempt (0 when unconfigured). The runner marks the
+  mode `verified=false` (and `rerankDegraded=true`) whenever any evaluated query returns no
+  `source="RERANK"` row, so a degraded run must not be reported as a reranking result.
 
 Report per mode: number of queries, Hit Rate@5, Hit Rate@20, MRR, mean/median latency, and the
 exact config (seed, chunk sizes, RRF k, topK, rerankTopN, model names, dataset file hash).

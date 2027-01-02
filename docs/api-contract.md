@@ -130,6 +130,9 @@ Request:
 
 - `topK`: final candidate count returned (default 20, matching the proposals' top-20 fusion cutoff).
 - `rerankTopN`: max results after reranking, only meaningful for `HYBRID_RRF_RERANK` (default 5).
+  The value is validated as 1–20 for every mode (current implementation behavior: an out-of-range
+  `rerankTopN` returns 400 even for `VECTOR` / `BM25` / `HYBRID_RRF`, although those modes do not
+  use it).
 - For `VECTOR` / `BM25`, only that single retriever runs and `rerankTopN` is ignored.
 - For `HYBRID_RRF`, vector and BM25 candidates are fused with RRF.
 - For `HYBRID_RRF_RERANK`, RRF results are rescored by the Cross-encoder at `RERANKER_URL`.

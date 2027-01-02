@@ -70,7 +70,11 @@ class JwtServiceTest {
         JwtService.IssuedToken issued = service.issue(USER_ID, "alice", "USER");
 
         assertEquals(1800L, issued.expiresInSeconds());
-        Claims claims = Jwts.parser().verifyWith(key(SECRET)).build()
+        // Verify claims against the same fixed clock used for issuing; otherwise this inspection
+        // parser uses the real system clock and the token "expires" 30 minutes after NOW.
+        Claims claims = Jwts.parser().verifyWith(key(SECRET))
+                .clock(() -> Date.from(NOW))
+                .build()
                 .parseSignedClaims(issued.token()).getPayload();
         assertEquals(USER_ID, claims.getSubject());
         assertEquals("rag-kb", claims.getIssuer());

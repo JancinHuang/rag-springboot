@@ -24,7 +24,7 @@ cd backend
 mvn test
 ```
 
-最近一次结果：**24 个测试类、140 个用例，0 failures / 0 errors**（2027-01-02，`mvn test`）。
+最近一次结果：**29 个测试类、207 个用例，0 failures / 0 errors**（2027-01-02，`mvn test`）。
 
 | 测试类 | 用例数 | 覆盖点 |
 |---|---|---|
@@ -52,6 +52,11 @@ mvn test
 | `AdminUserControllerTest` | 8 | 列表分页信封、创建 201/409、更新传递认证 actor 与 409/404、重置密码 200/400、响应无 `passwordHash` |
 | `ChatServiceOwnershipTest` | 4 | 他人/未知会话同步 404、kb 不匹配 404、新会话按传入 userId 落库（不读取 SecurityContext）、空 userId 拒绝 |
 | `DashboardUserStatsTest` | 1 | 用户总数/近 7 天活跃/角色分布补零/近 7 天新增趋势补零、响应不含 `recentConversations` 与会话 ID |
+| `TextChunkerTest` | 9 | 空/null 输入；短文本单父单子；parent 每 1000 code point 连续无重叠；child 300/50 重叠与边界（300/301/550/551）；每个 parent 内 chunk_index 从 0 重开；emoji 代理对按 code point 计偏移且不拆代理对；parent 按 code point 定长硬切（不按词/句）；charStart/charEnd 与原文字符切片一致 |
+| `RrfFuserTest` | 9 | k=60 与自定义 k/0 的 `1/(k+rank)`；融合键 `(parentId, chunkIndex)`；双列表分数累加；同分按 parentId 升序（null 最后）→ chunkIndex 升序；topK 截断（含 0）；`k<0` 抛 `IllegalStateException`；null/空列表；null 候选占 rank 位置（TODO 标注，固定当前行为） |
+| `RetrievalServiceTest` | 20 | 参数校验与默认 topK=20/rerankTopN=5（rerankTopN 对所有 mode 校验 1..20）；未知 KB 404；VECTOR/BM25 单路；HYBRID 仅 embed 一次且每路至少召回 20；rerank 使用 childContent、映射 index、跳过无效/重复、截断 rerankTopN；未配置/异常/无有效 index 回退完整 RRF（source=HYBRID，rerank_ms 记录/未配置为 0）；空候选跳过 rerank；`/retrieval/search` 落库 best-effort（写失败不影响响应）、`searchRetrievalOnly` 不落库；telemetry 字段与落库一致 |
+| `DocumentIngestServiceTest` | 23 | 状态机顺序 PENDING→PARSING→CHUNKING→EMBEDDING→READY；每 50 个 parent 分批写入；PDF/DOCX 解析器选择（扩展名大小写不敏感）；解析 warning 不失败；记录不存在/并发状态迁移返回 0（PARSING/CHUNKING 静默返回，CHUNKING→EMBEDDING 只删 PG，EMBEDDING→READY 删 PG+BM25，不调用 failAndCleanup）；文件缺失/路径穿越/不支持类型/空文本/空分块/解析异常/embedding 数量与维度不匹配/embedding 异常/校验失败/BM25 行数不匹配触发 failAndCleanup；batchSize 最小为 1 |
+| `DocumentCleanupServiceTest` | 6 | 清理顺序 PG→BM25→markFailed；空/空白消息默认 `Ingest failed` 并 trim；消息截断 1024；PG/BM25 清理失败仍继续并在 error_message 追加说明；markFailed 失败被吞掉 |
 
 ## 3. 接口验证（curl / Python urllib）
 

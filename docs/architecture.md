@@ -46,7 +46,7 @@ flowchart LR
     U[Upload PDF/DOCX] --> API[POST /api/v1/knowledge-bases/{kbId}/documents]
     API --> MYSQL[(MySQL: document PENDING)]
     API --> PARSE[Parse]
-    PARSE -->|PDFBox text| CHUNK[Parent 1000 / Child 300 / Overlap 50]
+    PARSE -->|PDFBox text| CHUNK[Parent 1000 / Child 300 / Overlap 50 (code points)]
     PARSE -->|POI paragraphs| CHUNK
     CHUNK --> PG[(PG rag_kb: parent_chunk)]
     CHUNK --> PG2[(PG rag_kb: child_chunk + embedding vector 1024)]
@@ -57,8 +57,13 @@ flowchart LR
 
 - Each document, parent chunk, and child chunk gets an independent UUID; `child_chunk.chunk_index`
   is the ordinal within its parent starting at 0.
-- Defaults: parent chunk 1000 chars, child chunk 300 chars, overlap 50 chars. Actual values used
-  per run are still recorded in `eval/results/<run-id>/config.json`.
+- Defaults: parent chunk 1000 **code points**, child chunk 300 code points, overlap 50 code points.
+  Chunking counts Unicode code points (not UTF-16 `char` units or bytes): `char_start` /
+  `char_end` are absolute code point offsets into the normalized text `[start, end)`, so a
+  supplementary character such as an emoji counts as 1 code point. Chunking is fixed-length by
+  code point and does **not** guarantee semantic boundaries (a parent/child boundary may cut
+  mid-word or mid-sentence). Actual values used per run are still recorded in
+  `eval/results/<run-id>/config.json`.
 - Embeddings must have dimension 1024 to match `vector(1024)` (placeholder until `EMBEDDING_MODEL`
   is fixed; a change needs a migration in both this doc and `docs/db-schema.sql`). The client does
   not send a `dimensions` parameter and relies on the model default being 1024 (e.g. DashScope
@@ -90,8 +95,18 @@ flowchart LR
 - Enums are fixed: `VECTOR`, `BM25`, `HYBRID_RRF`, `HYBRID_RRF_RERANK`.
 - Stream contract: `citations` (with `parentId`, `chunkIndex`, `docId`, `rank`, `score`) →
   `delta` (zero or more) → `done` (with telemetry) or `error`.
+- RRF fusion (`RrfFuser`): fusion key is `(parentId, chunkIndex)`; `score = Σ 1/(k + rank)` with
+  1-based ranks and `k = app.rrf.k` (default 60; `k = 0` is allowed and yields `1/rank`; `k < 0`
+  throws `IllegalStateException("app.rrf.k must be >= 0")`). Fused results sort by score
+  descending, then `parentId` ascending (null `parentId` sorts last), then `chunkIndex` ascending,
+  and are truncated to `topK`. Metadata comes from the first list that saw the key (vector list
+  is added before the BM25 list).
 - Telemetry is logged per request in `retrieval_log` (`recall_ms`, `rerank_ms`, `ttft_ms`,
   `total_ms`) with per-result citation rows in `retrieval_log_item` (`parent_id`, `chunk_index`).
+  `/api/v1/retrieval/search` persists the log best-effort: a logging/DB failure is logged and never
+  breaks the retrieval response. The chat path calls `RetrievalService.searchRetrievalOnly` and
+  does not write a retrieval log itself; `ChatService` persists telemetry once on successful
+  completion with the assistant `message_id` and chat timings.
 
 ### 2.3 Cross-database deletion and evaluation loop
 
@@ -225,6 +240,14 @@ Idempotency and cleanup rules:
   so a retried DELETE resumes cleanly from step 1.
 - If a document enters `FAILED` during ingest, the same cleanup sequence runs for that `doc_id`
   before the status is finalized, so no orphan `parent_chunk`/`child_chunk`/BM25 entries remain.
+- Concurrent state transitions use conditional updates (`WHERE id = ? AND status = expected`). If
+  `CHUNKING → EMBEDDING` returns 0 (another request deleted or failed the document while chunks
+  were being written), the ingest worker deletes the PostgreSQL chunks and returns; if
+  `EMBEDDING → READY` returns 0 (another request took over after embeddings and BM25 indexing), it
+  deletes the PostgreSQL chunks and removes the BM25 entries, then returns. These branches
+  intentionally do **not** call `DocumentCleanupService.failAndCleanup` and do **not** mark the
+  document `FAILED` — another request already owns the document's state. A `PARSING → CHUNKING`
+  return of 0 likewise stops silently.
 - Re-uploading a file with the same name creates a new document UUID; it never overwrites an
   existing document. The old document must be deleted explicitly (same 3-step sequence) first.
 - A delete that fails at step 1 or 2 stops and returns an error; MySQL metadata is deleted only
@@ -238,9 +261,12 @@ Idempotency and cleanup rules:
   pages without extractable text contribute no content and a parse warning is recorded.
 - **DOCX**: Apache POI paragraph extraction. Tables degrade to row text (cells joined per row as
   plain text), preserving reading order.
-- **Write strategy**: process documents in batches (parse → chunk → embed → write) instead of
-  loading the whole file into memory; each batch commits chunks incrementally so a timeout leaves
-  a known partial state tied to `doc_id`.
+- **Write strategy**: parsing and chunking run in memory (the parser builds the full normalized
+  text and `TextChunker` produces all parent/child chunks up front); database writes and
+  embeddings are committed in batches: parent/child chunks are inserted in batches of 50 parents
+  per PostgreSQL transaction (`PARENT_BATCH_SIZE`), and embeddings are computed/updated in batches
+  of `app.embedding.batch-size` (default 10) child chunks. Each batch commits incrementally so a
+  timeout leaves a known partial state tied to `doc_id`, which the failure cleanup in §3 removes.
 - **Timeouts/failures**: a parse, embedding, or timeout failure marks the document `FAILED` with
   `error_message`, triggers the cleanup in §3, and never leaves the document `READY`.
 - Upload size / parse timeout limits are application config properties, not new environment
@@ -249,11 +275,15 @@ Idempotency and cleanup rules:
 ## 5. External dependency degradation and telemetry
 
 - **`RERANKER_URL` unavailable or slow** (any provider: local timeout, cloud auth error, non-2xx,
-  invalid response): on any error, fall back to the `HYBRID_RRF` ranking (RRF results returned
-  un-reranked), log a warning, and record `rerank_ms` for the failed attempt. The response keeps the
-  requested `mode` value (no new enum or field); evaluators should read the warning/telemetry when
-  interpreting `HYBRID_RRF_RERANK` runs. A misconfigured cloud reranker (missing key/model) is
-  reported as `configured=false` in settings/health and also falls back to `HYBRID_RRF`.
+  invalid response, or no valid candidate indices): on any error, fall back to the `HYBRID_RRF`
+  ranking — the full RRF candidate list is returned un-reranked (at most `topK`, default 20, with
+  `source="HYBRID"`), not truncated to `rerankTopN` — log a warning, and record `rerank_ms` for the
+  failed attempt. When the reranker is not configured (`isConfigured=false`, e.g. empty
+  `RERANKER_URL` or a cloud reranker missing key/model) no call is attempted and `rerank_ms` is 0;
+  this is also reported as `configured=false` in settings/health. In both cases the response keeps
+  the requested `mode` value `HYBRID_RRF_RERANK` (no new enum or field); evaluators should check
+  `source` (any `RERANK` row means reranking was applied) and the warning/telemetry when
+  interpreting `HYBRID_RRF_RERANK` runs.
 - **LLM / embedding endpoints** are read from `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `EMBEDDING_MODEL` only;
   failures surface via the `error` SSE event or `FAILED` document status — no silent fallbacks.
   Transient LLM IO failures (e.g. `Connection reset` on a stale keep-alive socket) and retryable
