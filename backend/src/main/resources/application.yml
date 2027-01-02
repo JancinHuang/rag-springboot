@@ -97,6 +97,11 @@ app:
     max-retries: 2
     retry-backoff-ms: 500
     temperature: 0.3
+    # Sent as the request's enable_thinking parameter for streaming and auxiliary non-streaming
+    # LLM calls (application property, not an env var). Keep false for models such as
+    # deepseek-v4.1-flash-1214 that accept thinking disabled; set true for models that only
+    # accept thinking mode (e.g. glm-5.4 on DashScope).
+    enable-thinking: false
   embedding:
     # Embedding client settings (application properties, not env vars).
     connect-timeout-ms: 5000

@@ -49,7 +49,12 @@ import com.ragkb.repository.RetrievalLogRepository;
  * SSE streaming chat with retrieval and LLM streaming (slices 4A + 4B).
  * Event order: citations -> delta* -> done (or error).
  * Persistence: user message on accept; assistant message + citations on stream end;
- * retrieval_log + items only on successful completion; all assistant-side writes are best-effort.
+ * retrieval_log + items only on successful completion. Failed turns (LLM unavailable, LLM
+ * error, empty/unparseable stream, retrieval failure, user-turn persist failure) leave no
+ * records: no assistant message is written, the user message persisted by this request is
+ * deleted, and a session created by this request is deleted (cascade removes messages and
+ * citations). Client disconnect / user "stop" keeps the existing behavior of persisting the
+ * partial answer.
  */
 @Service
 public class ChatService {
@@ -177,7 +182,8 @@ public class ChatService {
         long[] firstDeltaNanos = {-1L};
         long recallMs = 0L;
         long rerankMs = 0L;
-        boolean userTurnPersisted = false;
+        boolean sessionCreated = false;
+        boolean userMessagePersisted = false;
         try {
             // Load prior history before inserting the current user message, then persist the turn.
             List<LlmMessage> history;
@@ -187,12 +193,14 @@ public class ChatService {
                         : chatMessageRepository.findRecentMessages(sessionId, chatProperties.getHistoryMessages());
                 if (newSession) {
                     chatSessionRepository.insert(sessionId, kbId, buildTitle(question), userId);
+                    sessionCreated = true;
                 }
                 chatMessageRepository.insert(userMessageId, sessionId, "user", question, mode.name());
+                userMessagePersisted = true;
                 chatSessionRepository.touch(sessionId);
-                userTurnPersisted = true;
             } catch (Exception ex) {
                 log.error("Failed to persist user turn: sessionId={}: {}", sessionId, describe(ex));
+                cleanupFailedTurn(newSession, sessionCreated, userMessagePersisted, sessionId, userMessageId);
                 sendErrorQuietly(emitter, 500, "Failed to save conversation: " + describe(ex));
                 completeQuietly(emitter);
                 return;
@@ -237,6 +245,11 @@ public class ChatService {
                 answer.append(text);
                 sendEvent(emitter, "delta", new ChatDeltaEvent(text));
             });
+            // A stream that completes without any content (e.g. every chunk unparseable) is a
+            // failed generation: clean up the turn instead of persisting an empty assistant message.
+            if (answer.toString().trim().isEmpty()) {
+                throw new LlmException(502, "LLM returned an empty answer");
+            }
 
             // Success path: keep only the documents the answer actually used (best-effort LLM
             // selection; falls back to the top-ranked document), generate follow-up suggestions
@@ -272,7 +285,7 @@ public class ChatService {
                     chatTelemetry.getTtftMs(), chatTelemetry.getTotalMs());
         } catch (ClientDisconnectedException ex) {
             log.info("Chat client disconnected: sessionId={}", sessionId);
-            if (userTurnPersisted) {
+            if (userMessagePersisted) {
                 persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode,
                         Collections.emptyList(), Collections.emptyList());
             }
@@ -280,20 +293,40 @@ public class ChatService {
         } catch (LlmException ex) {
             log.warn("Chat stream failed: sessionId={}, code={}, message={}",
                     sessionId, ex.getCode(), ex.getMessage());
-            if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode,
-                        Collections.emptyList(), Collections.emptyList());
-            }
+            cleanupFailedTurn(newSession, sessionCreated, userMessagePersisted, sessionId, userMessageId);
             sendErrorQuietly(emitter, ex.getCode(), ex.getMessage());
             completeQuietly(emitter);
         } catch (Exception ex) {
             log.error("Chat stream error: sessionId={}: {}", sessionId, describe(ex));
-            if (userTurnPersisted) {
-                persistAssistantQuietly(sessionId, assistantMessageId, answer.toString(), mode,
-                        Collections.emptyList(), Collections.emptyList());
-            }
+            cleanupFailedTurn(newSession, sessionCreated, userMessagePersisted, sessionId, userMessageId);
             sendErrorQuietly(emitter, 500, describe(ex));
             completeQuietly(emitter);
+        }
+    }
+
+    /**
+     * Failure cleanup ("failed turns leave no records"): a new session created by this request
+     * is deleted (MySQL FK cascades chat_message / message_citation); for an existing session
+     * only the user message persisted by this request is deleted. No assistant message is
+     * written. Best-effort: cleanup errors are logged and never mask the SSE error event.
+     */
+    private void cleanupFailedTurn(boolean newSession, boolean sessionCreated, boolean userMessagePersisted,
+                                   String sessionId, String userMessageId) {
+        if (newSession && sessionCreated) {
+            try {
+                chatSessionRepository.deleteById(sessionId);
+                return;
+            } catch (Exception ex) {
+                log.error("Failed to delete abandoned session: sessionId={}: {}", sessionId, describe(ex));
+            }
+        }
+        if (userMessagePersisted) {
+            try {
+                chatMessageRepository.deleteById(userMessageId);
+            } catch (Exception ex) {
+                log.error("Failed to delete abandoned user message: sessionId={}, messageId={}: {}",
+                        sessionId, userMessageId, describe(ex));
+            }
         }
     }
 

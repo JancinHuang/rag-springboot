@@ -66,6 +66,11 @@ public class ChatMessageRepository {
         return chatMessageMapper.insert(entity);
     }
 
+    /** Deletes a single message (used to roll back a failed chat turn's user message). */
+    public int deleteById(String id) {
+        return chatMessageMapper.deleteById(id);
+    }
+
     /**
      * Sets (or overwrites) the UP/DOWN feedback of a message.
      * Returns the number of matched rows (MySQL reports matched rows by default).

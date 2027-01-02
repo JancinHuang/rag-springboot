@@ -255,7 +255,11 @@ async function handleSend(): Promise<void> {
       // Sidebar refresh is best-effort; the reply itself already succeeded.
     }
   } catch (error) {
-    MessagePlugin.error(toErrorMessage(error))
+    // Failed turns are rolled back by the store; restore the question so the user can retry.
+    if (!input.value.trim()) {
+      input.value = question
+    }
+    MessagePlugin.error(`${toErrorMessage(error)}，请重试`)
   } finally {
     focusInput()
   }

@@ -24,7 +24,7 @@ cd backend
 mvn test
 ```
 
-最近一次结果：**29 个测试类、207 个用例，0 failures / 0 errors**（2027-01-02，`mvn test`）。
+最近一次结果：**30 个测试类、218 个用例，0 failures / 0 errors**（2027-01-02，`mvn test`）。
 
 | 测试类 | 用例数 | 覆盖点 |
 |---|---|---|
@@ -38,7 +38,7 @@ mvn test
 | `FeedbackServiceTest` | 3 | 反馈审核分页/rating 筛选校验与参数归一化 |
 | `AuditLogServiceTest` | 8 | 认证用户名作为 operator、无认证回退 `system`、`recordAs` 显式 operator、数据库异常吞掉、分页与 bizType/operation 筛选校验、`USER` 业务类型 |
 | `CitationSelectorTest` | 4 | 单文档直通、多文档按 LLM 选择过滤、显式空选不展示来源、LLM 失败回退排名第一文档 |
-| `LlmClientRetryTest` | 3 | 流式/非流式请求首次连接被重置后自动重试成功；重试耗尽返回 502 |
+| `LlmClientRetryTest` | 6 | 流式/非流式请求首次连接被重置后自动重试成功；重试耗尽返回 502；`enable_thinking` 默认 false、配置为 true 时流式/非流式请求体均按配置发送 |
 | `RerankerClientTest` | 7 | tiebreak 扁平协议请求与排序、空 model 省略与 API Key、openai 需 key+model、DashScope 嵌套请求与 `output.results` 解析、DashScope 需 model+key、DashScope 拒绝扁平响应与非 2xx、provider/model 默认值与 API Key 回退 |
 | `JwtPropertiesTest` | 6 | 合法 base64 ≥32 字节通过、空白/非 base64/过短密钥/非正有效期拒绝、默认 30m |
 | `JwtServiceTest` | 10 | 签发含 iss/sub/username/role/jti/iat/exp、校验返回 principal、过期/篡改/换密钥/缺 jti/非法 role/非 UUID sub/缺或异 issuer 拒绝 |
@@ -51,6 +51,7 @@ mvn test
 | `AuthControllerTest` | 7 | 注册 201/400/409、登录 200/401（无 `WWW-Authenticate`）/403、畸形 JSON 400、响应无 `passwordHash` |
 | `AdminUserControllerTest` | 8 | 列表分页信封、创建 201/409、更新传递认证 actor 与 409/404、重置密码 200/400、响应无 `passwordHash` |
 | `ChatServiceOwnershipTest` | 4 | 他人/未知会话同步 404、kb 不匹配 404、新会话按传入 userId 落库（不读取 SecurityContext）、空 userId 拒绝 |
+| `ChatServiceFailureTest` | 8 | 失败不留记录：LLM 未配置（新会话删除会话、既有会话删除 user 消息）、部分 delta 后 LLM 失败（不写 assistant、不保留半截回答）、空流/解析失败按失败清理、检索异常清理、user 消息落库失败删除新建会话、touch 失败删除已落库 user 消息；成功路径仍写 assistant+引用+retrieval_log 且不清理 |
 | `DashboardUserStatsTest` | 1 | 用户总数/近 7 天活跃/角色分布补零/近 7 天新增趋势补零、响应不含 `recentConversations` 与会话 ID |
 | `TextChunkerTest` | 9 | 空/null 输入；短文本单父单子；parent 每 1000 code point 连续无重叠；child 300/50 重叠与边界（300/301/550/551）；每个 parent 内 chunk_index 从 0 重开；emoji 代理对按 code point 计偏移且不拆代理对；parent 按 code point 定长硬切（不按词/句）；charStart/charEnd 与原文字符切片一致 |
 | `RrfFuserTest` | 9 | k=60 与自定义 k/0 的 `1/(k+rank)`；融合键 `(parentId, chunkIndex)`；双列表分数累加；同分按 parentId 升序（null 最后）→ chunkIndex 升序；topK 截断（含 0）；`k<0` 抛 `IllegalStateException`；null/空列表；null 候选占 rank 位置（TODO 标注，固定当前行为） |

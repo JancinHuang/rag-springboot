@@ -28,8 +28,9 @@ import com.ragkb.config.LlmProperties;
 
 /**
  * OpenAI-compatible streaming chat client:
- * POST {LLM_BASE_URL}/chat/completions with stream=true and enable_thinking=false.
- * Emits choices[0].delta.content fragments to the callback.
+ * POST {LLM_BASE_URL}/chat/completions with stream=true and enable_thinking taken from
+ * app.llm.enable-thinking (default false). Emits choices[0].delta.content fragments to the
+ * callback.
  *
  * Transient IO failures (typically "Connection reset" when a pooled keep-alive socket was
  * closed by the upstream gateway) are retried up to app.llm.max-retries times with
@@ -301,7 +302,7 @@ public class LlmClient {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", model);
         root.put("stream", stream);
-        root.put("enable_thinking", false);
+        root.put("enable_thinking", properties.isEnableThinking());
         root.put("temperature", properties.getTemperature());
         ArrayNode messages = root.putArray("messages");
         ObjectNode system = messages.addObject();

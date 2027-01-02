@@ -164,6 +164,17 @@ flowchart LR
   candidate citations while streaming and renders only the selected documents. Any selection
   failure falls back to the top-ranked document; an explicit empty selection shows no sources.
   `retrieval_log` / `retrieval_log_item` still record every retrieval candidate.
+- **Failed turns leave no records**: when a chat stream fails (LLM not configured, LLM
+  HTTP/stream error, an empty or unparseable stream, retrieval failure, or persisting the user
+  turn fails), `ChatService` does not write an assistant message, deletes the user message
+  persisted by that request, and — when the request created a new session — deletes that
+  session (MySQL FKs cascade `chat_message` / `message_citation`). Partial `delta` text already
+  streamed is discarded too: the `error` SSE event is still sent, the frontend rolls back its
+  optimistic user message, restores the question to the composer and shows a "please retry"
+  error instead of keeping a half answer in the list. `retrieval_log` / `retrieval_log_item`
+  continue to be written only on the success path. Client disconnect / explicit "停止生成" is
+  not treated as a failure and keeps the previous behavior (the user turn and the partial
+  assistant message are persisted, with no citations/suggestions).
 - **Feedback** (`POST /api/v1/messages/{messageId}/feedback`, `GET /api/v1/feedback`):
   feedback writes `UP`/`DOWN` to `chat_message.feedback` (overwrites previous value) and is
   returned by `GET /api/v1/conversations/{id}/messages` so the chat UI restores the highlighted
@@ -286,6 +297,13 @@ Idempotency and cleanup rules:
   interpreting `HYBRID_RRF_RERANK` runs.
 - **LLM / embedding endpoints** are read from `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `EMBEDDING_MODEL` only;
   failures surface via the `error` SSE event or `FAILED` document status — no silent fallbacks.
+  The request field `enable_thinking` is sent from the application property
+  `app.llm.enable-thinking` (default `false`) for both streaming answer calls and auxiliary
+  non-streaming calls (`LlmClient.complete`); keep `false` for models such as
+  `deepseek-v4.1-flash-1214` that accept thinking disabled, and set it to `true` in
+  `application.yml` for models that only accept thinking mode (e.g. `glm-5.4` on DashScope,
+  which otherwise answers HTTP 400). This is an application property, not a new `.env`
+  variable name.
   Transient LLM IO failures (e.g. `Connection reset` on a stale keep-alive socket) and retryable
   HTTP statuses (429/5xx) are retried up to `app.llm.max-retries` (default 2) with exponential
   backoff (`app.llm.retry-backoff-ms`, default 500 ms). A streaming call is only retried while no

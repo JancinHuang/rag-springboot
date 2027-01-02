@@ -125,9 +125,11 @@ export const useChatStore = defineStore('chat', () => {
     }
     sessionKbId.value = effectiveKbId
 
+    const startedNewSession = !requestSessionId
     // Optimistic user turn: shown immediately while the stream is starting.
+    const optimisticUserId = localId('user')
     messages.value.push({
-      id: localId('user'),
+      id: optimisticUserId,
       sessionId: sessionId.value ?? '',
       role: 'user',
       content: trimmed,
@@ -203,6 +205,14 @@ export const useChatStore = defineStore('chat', () => {
     } catch (err) {
       if (!stopRequested) {
         error.value = toErrorMessage(err)
+        // Failed turns leave no records on the backend: roll back the optimistic user
+        // message and, if the request started a new session, forget the server session id
+        // (the backend deletes the newly created session on failure).
+        messages.value = messages.value.filter((message) => message.id !== optimisticUserId)
+        if (startedNewSession) {
+          sessionId.value = null
+          sessionKbId.value = null
+        }
         streamingContent.value = ''
         streamingCitations.value = []
         throw err

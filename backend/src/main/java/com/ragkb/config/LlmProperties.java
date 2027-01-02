@@ -14,6 +14,7 @@ public class LlmProperties {
     private int maxRetries = 2;
     private int retryBackoffMs = 500;
     private double temperature = 0.3;
+    private boolean enableThinking = false;
 
     public int getConnectTimeoutMs() {
         return connectTimeoutMs;
@@ -61,5 +62,13 @@ public class LlmProperties {
 
     public void setTemperature(double temperature) {
         this.temperature = temperature;
+    }
+
+    public boolean isEnableThinking() {
+        return enableThinking;
+    }
+
+    public void setEnableThinking(boolean enableThinking) {
+        this.enableThinking = enableThinking;
     }
 }

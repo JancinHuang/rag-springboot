@@ -1,7 +1,9 @@
 package com.ragkb.chat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -16,6 +18,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ragkb.config.LlmProperties;
 
 /**
@@ -62,10 +66,57 @@ class LlmClientRetryTest {
         }
     }
 
+    @Test
+    void streamSendsEnableThinkingFalseByDefault() throws Exception {
+        try (FakeLlmServer server = new FakeLlmServer(0, "hello", "world")) {
+            LlmClient client = clientFor(server, 0, 10);
+
+            client.streamCompletion("system", "question", text -> { });
+
+            JsonNode body = new ObjectMapper().readTree(server.lastRequestBody());
+            assertFalse(body.get("enable_thinking").asBoolean());
+            assertTrue(body.get("stream").asBoolean());
+        }
+    }
+
+    @Test
+    void streamSendsEnableThinkingTrueWhenConfigured() throws Exception {
+        try (FakeLlmServer server = new FakeLlmServer(0, "hello", "world")) {
+            LlmClient client = clientFor(server, 0, 10, true);
+
+            client.streamCompletion("system", "question", text -> { });
+
+            JsonNode body = new ObjectMapper().readTree(server.lastRequestBody());
+            assertTrue(body.get("enable_thinking").asBoolean());
+            assertTrue(body.get("stream").asBoolean());
+        }
+    }
+
+    @Test
+    void completeSendsEnableThinkingFromConfiguration() throws Exception {
+        try (FakeLlmServer server = new FakeLlmServer(0, "hello", "world")) {
+            clientFor(server, 0, 10).complete("system", "question");
+            JsonNode defaultBody = new ObjectMapper().readTree(server.lastRequestBody());
+            assertFalse(defaultBody.get("enable_thinking").asBoolean());
+            assertFalse(defaultBody.get("stream").asBoolean());
+
+            clientFor(server, 0, 10, true).complete("system", "question");
+            JsonNode configuredBody = new ObjectMapper().readTree(server.lastRequestBody());
+            assertTrue(configuredBody.get("enable_thinking").asBoolean());
+            assertFalse(configuredBody.get("stream").asBoolean());
+        }
+    }
+
     private static LlmClient clientFor(FakeLlmServer server, int maxRetries, int backoffMs) {
+        return clientFor(server, maxRetries, backoffMs, false);
+    }
+
+    private static LlmClient clientFor(FakeLlmServer server, int maxRetries, int backoffMs,
+                                       boolean enableThinking) {
         LlmProperties properties = new LlmProperties();
         properties.setMaxRetries(maxRetries);
         properties.setRetryBackoffMs(backoffMs);
+        properties.setEnableThinking(enableThinking);
         return new LlmClient(properties, "http://127.0.0.1:" + server.port() + "/v1", "test-key", "test-model");
     }
 
@@ -78,6 +129,7 @@ class LlmClientRetryTest {
         private final String streamContent;
         private final String jsonContent;
         private volatile boolean closed;
+        private volatile String lastRequestBody;
 
         private FakeLlmServer(int resetCount, String streamContent, String jsonContent) throws IOException {
             this.resetCount = resetCount;
@@ -95,6 +147,10 @@ class LlmClientRetryTest {
 
         int acceptedConnections() {
             return accepted.get();
+        }
+
+        String lastRequestBody() {
+            return lastRequestBody;
         }
 
         private void serve() {
@@ -141,6 +197,7 @@ class LlmClientRetryTest {
             }
             byte[] requestBody = in.readNBytes(contentLength);
             String requestText = new String(requestBody, StandardCharsets.UTF_8);
+            lastRequestBody = requestText;
             boolean stream = requestText.contains("\"stream\":true");
             byte[] responseBody;
             String contentType;
