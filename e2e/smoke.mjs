@@ -1,10 +1,54 @@
 // Lightweight UI smoke test for the built dev servers (backend 8080 + frontend 5173).
 // Usage: node e2e/smoke.mjs   (requires Chrome at the default Windows path)
+// Reads ADMIN_USERNAME / ADMIN_PASSWORD from the repo-root .env (or process env) to log in.
 import { spawn } from 'node:child_process'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+function readEnvFile(path) {
+  const env = {}
+  if (!existsSync(path)) {
+    return env
+  }
+  for (const rawLine of readFileSync(path, 'utf-8').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || !line.includes('=')) {
+      continue
+    }
+    const eq = line.indexOf('=')
+    const key = line.slice(0, eq).trim()
+    let value = line.slice(eq + 1).trim()
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      value = value.slice(1, -1)
+    }
+    env[key] = value
+  }
+  return env
+}
+
+const env = readEnvFile(resolve(REPO_ROOT, '.env'))
+const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || env.ADMIN_USERNAME || 'admin').trim()
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || env.ADMIN_PASSWORD || ''
+if (!ADMIN_PASSWORD) {
+  console.error(
+    'ADMIN_PASSWORD is empty: set ADMIN_USERNAME / ADMIN_PASSWORD in the repo-root .env before running the smoke test.',
+  )
+  process.exit(2)
+}
 
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const PORT = 9421
 const BASE = process.env.FRONTEND_URL || 'http://127.0.0.1:5173'
+// Always start from a clean profile so a persisted login session never breaks the login-page case.
+const PROFILE_DIR = process.env.TEMP + '/cdp-profile-e2e-smoke'
+rmSync(PROFILE_DIR, { recursive: true, force: true })
 const chrome = spawn(
   CHROME,
   [
@@ -14,7 +58,7 @@ const chrome = spawn(
     '--hide-scrollbars',
     `--remote-debugging-port=${PORT}`,
     '--window-size=1440,900',
-    '--user-data-dir=' + process.env.TEMP + '/cdp-profile-e2e-smoke',
+    '--user-data-dir=' + PROFILE_DIR,
     'about:blank',
   ],
   { stdio: 'ignore' },
@@ -68,6 +112,70 @@ const evalJs = async (expression) => {
 await send('Page.enable')
 await send('Runtime.enable')
 
+async function setInputValue(selector, value) {
+  return evalJs(`(() => {
+    const root = document.querySelector(${JSON.stringify(selector)});
+    const input = root && (root.matches('input') ? root : root.querySelector('input'));
+    if (!input) return false;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`)
+}
+
+async function apiLoginFallback() {
+  return evalJs(`(async () => {
+    const res = await fetch('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: ${JSON.stringify(ADMIN_USERNAME)}, password: ${JSON.stringify(ADMIN_PASSWORD)} }),
+    });
+    if (!res.ok) return false;
+    const body = await res.json();
+    const data = body && body.data;
+    if (!data || !data.token || !data.user) return false;
+    localStorage.setItem('rag-auth-token', data.token);
+    localStorage.setItem('rag-auth-user', JSON.stringify(data.user));
+    localStorage.setItem('rag-auth-expires-at', String(Date.now() + Number(data.expiresIn || 0) * 1000));
+    return true;
+  })()`)
+}
+
+let failures = 0
+
+// --- mandatory login-page case (UI login; never skipped) --------------------
+await send('Page.navigate', { url: `${BASE}/login` })
+await sleep(2500)
+const loginFormVisible = await evalJs(
+  `!!document.querySelector('.login-page') && !!document.querySelector('.login-form__username') && !!document.querySelector('.login-form__password')`,
+)
+const filled =
+  loginFormVisible &&
+  (await setInputValue('.login-form__username', ADMIN_USERNAME)) &&
+  (await setInputValue('.login-form__password', ADMIN_PASSWORD))
+if (filled) {
+  await evalJs(`document.querySelector('.login-form__submit')?.click()`)
+  await sleep(3500)
+}
+const uiLoginPassed = await evalJs(
+  `location.pathname === '/admin/dashboard' && !!localStorage.getItem('rag-auth-token') && document.querySelectorAll('.kpi-card').length >= 1`,
+)
+if (uiLoginPassed) {
+  console.log('PASS login page UI login (/admin/dashboard)')
+} else {
+  failures += 1
+  const path = await evalJs('location.pathname')
+  console.log(`FAIL login page UI login (${path})`)
+  const fallback = await apiLoginFallback()
+  if (fallback) {
+    console.log('INFO API login fallback succeeded; continuing remaining cases')
+  } else {
+    failures += 1
+    console.log('FAIL API login fallback')
+  }
+}
+
 const CASES = [
   {
     name: 'root redirects to dashboard',
@@ -80,6 +188,12 @@ const CASES = [
     url: '/admin/knowledge-bases',
     wait: 3500,
     check: `document.querySelector('.page__title')?.innerText.trim() === '知识库'`,
+  },
+  {
+    name: 'admin users',
+    url: '/admin/users',
+    wait: 4000,
+    check: `document.querySelector('.page__title')?.innerText.trim() === '用户管理' && !!document.querySelector('.users-table-card')`,
   },
   {
     name: 'admin retrieval logs',
@@ -131,7 +245,6 @@ const CASES = [
   },
 ]
 
-let failures = 0
 for (const testCase of CASES) {
   await send('Page.navigate', { url: `${BASE}${testCase.url}` })
   await sleep(testCase.wait)

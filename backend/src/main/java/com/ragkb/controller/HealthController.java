@@ -163,7 +163,8 @@ public class HealthController {
             result.put("status", "UP");
         } catch (Exception ex) {
             result.put("status", "DOWN");
-            result.put("error", ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+            // Public endpoint: do not expose JDBC/SQL error details to anonymous callers.
+            result.put("error", "Database is unreachable");
         }
         return result;
     }

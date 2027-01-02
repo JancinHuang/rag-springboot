@@ -26,6 +26,7 @@ const BIZ_TYPE_OPTIONS = [
   { label: '会话', value: 'CONVERSATION' },
   { label: '示例问题', value: 'SAMPLE_QUESTION' },
   { label: '回答反馈', value: 'MESSAGE_FEEDBACK' },
+  { label: '用户', value: 'USER' },
 ]
 
 const OPERATION_OPTIONS = [
@@ -42,6 +43,7 @@ const BIZ_TYPE_LABELS: Record<string, string> = {
   CONVERSATION: '会话',
   SAMPLE_QUESTION: '示例问题',
   MESSAGE_FEEDBACK: '回答反馈',
+  USER: '用户',
 }
 
 const OPERATION_LABELS: Record<string, string> = {
@@ -194,7 +196,7 @@ onMounted(load)
       <div>
         <h1 class="page__title">审计日志</h1>
         <p class="page__desc">
-          记录知识库、文档、会话、示例问题与回答反馈的变更操作，支持按业务/操作筛选与变更前后对比。
+          记录知识库、文档、会话、示例问题、回答反馈与用户的变更操作，支持按业务/操作筛选与变更前后对比。
         </p>
       </div>
       <Button variant="outline" :loading="loading" @click="load">

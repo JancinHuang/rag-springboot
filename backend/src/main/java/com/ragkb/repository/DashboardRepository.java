@@ -2,7 +2,6 @@ package com.ragkb.repository;
 
 import java.sql.Timestamp;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import com.ragkb.dto.DashboardOverviewResponse.ModeCount;
-import com.ragkb.dto.DashboardOverviewResponse.RecentConversation;
+import com.ragkb.dto.DashboardOverviewResponse.RoleCount;
 
 /**
  * Read-only aggregate queries over MySQL rag_meta for the admin dashboard.
@@ -93,6 +92,35 @@ public class DashboardRepository {
         return rows.isEmpty() ? 0 : rows.get(0);
     }
 
+    public long countUsers() {
+        return count("SELECT COUNT(*) FROM `user`");
+    }
+
+    /**
+     * Distinct users with a session created in the window or a message created in the window.
+     * Legacy sessions with user_id NULL are ignored.
+     */
+    public long countActiveUsers(LocalDate fromDate) {
+        Timestamp from = Timestamp.valueOf(fromDate.atStartOfDay());
+        Long value = mysqlJdbcTemplate.queryForObject(
+                "SELECT COUNT(DISTINCT s.user_id) FROM chat_session s "
+                        + "WHERE s.user_id IS NOT NULL AND (s.created_at >= ? OR EXISTS ("
+                        + "SELECT 1 FROM chat_message m WHERE m.session_id = s.id AND m.created_at >= ?))",
+                Long.class, from, from);
+        return value == null ? 0 : value;
+    }
+
+    public List<RoleCount> countUsersByRole() {
+        return mysqlJdbcTemplate.query(
+                "SELECT role, COUNT(*) AS c FROM `user` GROUP BY role ORDER BY role ASC",
+                (rs, rowNum) -> new RoleCount(rs.getString("role"), rs.getLong("c")));
+    }
+
+    public Map<LocalDate, Long> countUsersByDay(LocalDate fromDate) {
+        return countByDay("SELECT DATE(created_at) AS d, COUNT(*) AS c FROM `user` "
+                + "WHERE created_at >= ? GROUP BY DATE(created_at)", fromDate);
+    }
+
     public List<ModeCount> countRetrievalByMode() {
         return mysqlJdbcTemplate.query(
                 "SELECT mode, COUNT(*) AS c FROM retrieval_log GROUP BY mode ORDER BY c DESC, mode ASC",
@@ -118,21 +146,6 @@ public class DashboardRepository {
             }
         }, Timestamp.valueOf(fromDate.atStartOfDay()));
         return result;
-    }
-
-    public List<RecentConversation> findRecentConversations(int limit) {
-        return mysqlJdbcTemplate.query(
-                "SELECT s.id, s.title, kb.name AS kb_name, s.updated_at "
-                        + "FROM chat_session s LEFT JOIN knowledge_base kb ON kb.id = s.kb_id "
-                        + "ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
-                (rs, rowNum) -> {
-                    Timestamp updated = rs.getTimestamp("updated_at");
-                    LocalDateTime updatedAt = updated == null ? null : updated.toLocalDateTime();
-                    return new RecentConversation(
-                            rs.getString("id"), rs.getString("title"),
-                            rs.getString("kb_name"), updatedAt);
-                },
-                limit);
     }
 
     private long count(String sql, Object... args) {

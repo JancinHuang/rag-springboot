@@ -6,6 +6,7 @@ import {
   FileSearchIcon,
   HistoryIcon,
   LightbulbIcon,
+  LogoutIcon,
   MenuFoldIcon,
   MenuUnfoldIcon,
   MoonIcon,
@@ -13,11 +14,13 @@ import {
   SettingIcon,
   SunnyIcon,
   ThumbUpIcon,
+  UserIcon,
 } from 'tdesign-icons-vue-next'
 import { computed, ref, type Component } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { Breadcrumb, BreadcrumbItem, Button, Menu, MenuItem, Tooltip } from 'tdesign-vue-next'
 
+import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 
 interface NavItem {
@@ -29,6 +32,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { path: '/admin/dashboard', label: '运行概览', icon: DashboardIcon },
   { path: '/admin/knowledge-bases', label: '知识库', icon: BookOpenIcon },
+  { path: '/admin/users', label: '用户管理', icon: UserIcon },
   { path: '/admin/retrieval-logs', label: '检索日志', icon: HistoryIcon },
   { path: '/admin/retrieval', label: '检索调试', icon: SearchIcon },
   { path: '/admin/sample-questions', label: '示例问题', icon: LightbulbIcon },
@@ -40,6 +44,7 @@ const NAV_ITEMS: NavItem[] = [
 const route = useRoute()
 const router = useRouter()
 const themeStore = useThemeStore()
+const authStore = useAuthStore()
 
 // The active menu item follows the current route (deep links and reloads work).
 // Documents pages (/admin/knowledge-bases/:kbId/documents) keep "知识库" active
@@ -80,6 +85,11 @@ function handleMenuChange(value: unknown): void {
 
 function goChat(): void {
   void router.push('/chat')
+}
+
+function handleLogout(): void {
+  authStore.logout()
+  void router.push('/login')
 }
 
 // Independent from the chat sidebar's key: the admin and chat layouts keep
@@ -173,9 +183,16 @@ function toggleSidebar(): void {
         </div>
 
         <div class="admin-layout__actions">
+          <span class="admin-layout__user" :title="authStore.user?.username">
+            {{ authStore.user?.username }}
+          </span>
           <Button variant="text" @click="goChat">
             <template #icon><ChatIcon /></template>
             进入对话端
+          </Button>
+          <Button variant="text" @click="handleLogout">
+            <template #icon><LogoutIcon /></template>
+            退出
           </Button>
           <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
             <Button
@@ -325,6 +342,15 @@ function toggleSidebar(): void {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.admin-layout__user {
+  max-width: 140px;
+  overflow: hidden;
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .admin-layout__content {

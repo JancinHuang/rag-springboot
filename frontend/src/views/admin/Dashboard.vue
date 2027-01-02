@@ -7,7 +7,6 @@ import { useRouter } from 'vue-router'
 import * as dashboardApi from '@/api/dashboard'
 import { toErrorMessage } from '@/stores/kb'
 import type { DashboardOverviewResponse } from '@/types/api'
-import { formatDateTime } from '@/utils/datetime'
 
 const router = useRouter()
 
@@ -84,8 +83,19 @@ const kpis = computed(() => {
           : 0
       }%`,
     },
+    {
+      key: 'users',
+      label: '用户',
+      value: d.usersTotal,
+      unit: '人',
+      sub: `近 7 天活跃 ${d.activeUsers7d} · ADMIN ${roleCount('ADMIN')} · USER ${roleCount('USER')}`,
+    },
   ]
 })
+
+function roleCount(role: string): number {
+  return overview.value?.roleDistribution.find((row) => row.role === role)?.count ?? 0
+}
 
 const perfCards = computed(() => {
   const d = overview.value
@@ -133,6 +143,21 @@ const hasTrend = computed(() =>
   (overview.value?.dailyTrend ?? []).some((day) => day.messages > 0 || day.retrievals > 0),
 )
 
+const userTrendRows = computed(() => {
+  const list = overview.value?.newUsersTrend ?? []
+  const max = Math.max(1, ...list.map((day) => day.count))
+  return list.map((day) => ({
+    date: day.date,
+    label: day.date.slice(5),
+    height: day.count === 0 ? '2px' : `${Math.max(6, Math.round((day.count / max) * 100))}%`,
+    tooltip: `${day.date} · 新增用户 ${day.count} 人`,
+  }))
+})
+
+const hasUserTrend = computed(() =>
+  (overview.value?.newUsersTrend ?? []).some((day) => day.count > 0),
+)
+
 function formatMs(value: number): string {
   return value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })
 }
@@ -148,10 +173,6 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
-}
-
-function goSession(sessionId: string): void {
-  void router.push(`/chat/${encodeURIComponent(sessionId)}`)
 }
 
 function goLogs(): void {
@@ -275,29 +296,22 @@ onMounted(load)
 
         <section class="dash-card">
           <div class="dash-card__head">
-            <h2>最近会话</h2>
-            <Button variant="text" size="small" theme="primary" @click="goLogs">查看日志</Button>
+            <h2>近 7 天新增用户</h2>
+            <span class="dash-card__meta">
+              角色分布：ADMIN {{ roleCount('ADMIN') }} · USER {{ roleCount('USER') }}
+            </span>
           </div>
-          <ul v-if="overview.recentConversations.length" class="recent-list">
-            <li
-              v-for="conversation in overview.recentConversations"
-              :key="conversation.id"
-              class="recent-item"
-              role="button"
-              tabindex="0"
-              @click="goSession(conversation.id)"
-              @keydown.enter="goSession(conversation.id)"
-            >
-              <div class="recent-item__main">
-                <p class="recent-item__title">{{ conversation.title || '未命名会话' }}</p>
-                <p class="recent-item__meta">
-                  {{ conversation.kbName || '—' }} · {{ formatDateTime(conversation.updatedAt) }}
-                </p>
-              </div>
-              <span class="recent-item__arrow" aria-hidden="true">→</span>
-            </li>
-          </ul>
-          <Empty v-else title="暂无会话" description="在对话端发起提问后会出现在这里。" />
+          <div v-if="hasUserTrend" class="trend-chart">
+            <div v-for="row in userTrendRows" :key="row.date" class="trend-day">
+              <Tooltip :content="row.tooltip" placement="top">
+                <div class="trend-day__bars">
+                  <div class="trend-bar trend-bar--user" :style="{ height: row.height }" />
+                </div>
+              </Tooltip>
+              <span class="trend-day__label">{{ row.label }}</span>
+            </div>
+          </div>
+          <Empty v-else title="近 7 天暂无新增用户" description="新用户注册或被管理员创建后会出现在这里。" />
         </section>
       </div>
 
@@ -486,6 +500,10 @@ onMounted(load)
 
 .trend-bar--ret {
   background-color: var(--td-warning-color);
+}
+
+.trend-bar--user {
+  background-color: var(--td-success-color);
 }
 
 .trend-day__label {

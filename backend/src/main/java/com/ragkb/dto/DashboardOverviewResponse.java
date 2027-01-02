@@ -1,11 +1,12 @@
 package com.ragkb.dto;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Aggregated metrics for the admin dashboard overview (GET /api/v1/dashboard/overview).
+ * Contains aggregate counts only: no conversation titles, message content or session ids
+ * (recentConversations was removed for the per-user privacy boundary).
  */
 public class DashboardOverviewResponse {
 
@@ -26,9 +27,12 @@ public class DashboardOverviewResponse {
     private double avgTtftMs;
     private double avgTotalMs;
     private long p95TotalMs;
+    private long usersTotal;
+    private long activeUsers7d;
     private List<ModeCount> modeDistribution = new ArrayList<>();
     private List<DailyCount> dailyTrend = new ArrayList<>();
-    private List<RecentConversation> recentConversations = new ArrayList<>();
+    private List<RoleCount> roleDistribution = new ArrayList<>();
+    private List<DailyUserCount> newUsersTrend = new ArrayList<>();
 
     public long getKnowledgeBases() {
         return knowledgeBases;
@@ -166,6 +170,22 @@ public class DashboardOverviewResponse {
         this.p95TotalMs = p95TotalMs;
     }
 
+    public long getUsersTotal() {
+        return usersTotal;
+    }
+
+    public void setUsersTotal(long usersTotal) {
+        this.usersTotal = usersTotal;
+    }
+
+    public long getActiveUsers7d() {
+        return activeUsers7d;
+    }
+
+    public void setActiveUsers7d(long activeUsers7d) {
+        this.activeUsers7d = activeUsers7d;
+    }
+
     public List<ModeCount> getModeDistribution() {
         return modeDistribution;
     }
@@ -182,12 +202,20 @@ public class DashboardOverviewResponse {
         this.dailyTrend = dailyTrend;
     }
 
-    public List<RecentConversation> getRecentConversations() {
-        return recentConversations;
+    public List<RoleCount> getRoleDistribution() {
+        return roleDistribution;
     }
 
-    public void setRecentConversations(List<RecentConversation> recentConversations) {
-        this.recentConversations = recentConversations;
+    public void setRoleDistribution(List<RoleCount> roleDistribution) {
+        this.roleDistribution = roleDistribution;
+    }
+
+    public List<DailyUserCount> getNewUsersTrend() {
+        return newUsersTrend;
+    }
+
+    public void setNewUsersTrend(List<DailyUserCount> newUsersTrend) {
+        this.newUsersTrend = newUsersTrend;
     }
 
     public static class ModeCount {
@@ -258,52 +286,63 @@ public class DashboardOverviewResponse {
         }
     }
 
-    public static class RecentConversation {
-        private String id;
-        private String title;
-        private String kbName;
-        private LocalDateTime updatedAt;
+    /** Role distribution entry; ADMIN and USER are always present (zero-filled). */
+    public static class RoleCount {
+        private String role;
+        private long count;
 
-        public RecentConversation() {
+        public RoleCount() {
         }
 
-        public RecentConversation(String id, String title, String kbName, LocalDateTime updatedAt) {
-            this.id = id;
-            this.title = title;
-            this.kbName = kbName;
-            this.updatedAt = updatedAt;
+        public RoleCount(String role, long count) {
+            this.role = role;
+            this.count = count;
         }
 
-        public String getId() {
-            return id;
+        public String getRole() {
+            return role;
         }
 
-        public void setId(String id) {
-            this.id = id;
+        public void setRole(String role) {
+            this.role = role;
         }
 
-        public String getTitle() {
-            return title;
+        public long getCount() {
+            return count;
         }
 
-        public void setTitle(String title) {
-            this.title = title;
+        public void setCount(long count) {
+            this.count = count;
+        }
+    }
+
+    /** Daily new-user count for the 7-day trend (zero-filled for days without sign-ups). */
+    public static class DailyUserCount {
+        private String date;
+        private long count;
+
+        public DailyUserCount() {
         }
 
-        public String getKbName() {
-            return kbName;
+        public DailyUserCount(String date, long count) {
+            this.date = date;
+            this.count = count;
         }
 
-        public void setKbName(String kbName) {
-            this.kbName = kbName;
+        public String getDate() {
+            return date;
         }
 
-        public LocalDateTime getUpdatedAt() {
-            return updatedAt;
+        public void setDate(String date) {
+            this.date = date;
         }
 
-        public void setUpdatedAt(LocalDateTime updatedAt) {
-            this.updatedAt = updatedAt;
+        public long getCount() {
+            return count;
+        }
+
+        public void setCount(long count) {
+            this.count = count;
         }
     }
 }

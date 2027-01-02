@@ -58,8 +58,20 @@ export async function chunks(docId: string): Promise<DocumentChunkResponse[]> {
   return response.data
 }
 
-/** Direct URL of the stored original file (inline preview by default, attachment when download=true). */
-export function fileUrl(docId: string, download = false): string {
-  const baseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
-  return `${baseUrl}/api/v1/documents/${encodeURIComponent(docId)}/file${download ? '?download=true' : ''}`
+/**
+ * Fetches the stored original file with the Authorization header (the file endpoint is
+ * authenticated, so a plain URL in <iframe>/<a> cannot be used). Returns a Blob that the
+ * caller can turn into an object URL for inline preview or download.
+ */
+export async function fetchFile(docId: string, download = false): Promise<Blob> {
+  const response = await request.get<Blob>(
+    `/api/v1/documents/${encodeURIComponent(docId)}/file`,
+    {
+      responseType: 'blob',
+      params: download ? { download: true } : undefined,
+      // Original files may be large (up to 100MB); the shared 30s timeout is too short.
+      timeout: 300000,
+    },
+  )
+  return response.data
 }

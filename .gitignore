@@ -17,6 +17,7 @@ target/
 # Local runtime data (uploads, BM25 index)
 backend/data/
 data/
+rag_meta_backup_*.sql
 
 # Node
 node_modules/

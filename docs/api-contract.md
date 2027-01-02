@@ -9,6 +9,11 @@ endpoints or env vars without updating this file first.
 - Base path: `/api/v1`
 - Content type: `application/json; charset=UTF-8` (file upload uses `multipart/form-data`; chat stream uses `text/event-stream`)
 - Response envelope: `{ "code": 0, "message": "ok", "data": ... }`; errors use non-zero `code` and a matching HTTP status.
+- Authentication: every endpoint except the public routes below requires `Authorization: Bearer <token>`. The token is an HS256 JWT issued by `/api/v1/auth/login` or `/api/v1/auth/register` with claims `sub` (user id, UUID), `username`, `role` (`USER` | `ADMIN`), `jti` (UUID, reserved for a future deny-list), `iat`, `exp` (default lifetime 30 minutes, `JWT_EXPIRATION`).
+- Public routes (no token required): `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/health`.
+- 401 responses (missing/invalid/expired token on a protected route) use the envelope `{ "code": 401, "message": "...", "data": null }` and include `WWW-Authenticate: Bearer` (or `Bearer error="invalid_token"` when a token was supplied but rejected). Login failures also return 401 but without `WWW-Authenticate`.
+- 403 responses (authenticated but lacking the role, or a disabled account logging in with a correct password) use `{ "code": 403, "message": "...", "data": null }`.
+- Another user's conversation or message is reported as 404 (existence is not revealed). ADMIN has no bypass on `/conversations`.
 - IDs are string UUIDs. Timestamps are ISO-8601 strings.
 - Retrieval modes (enum, case-sensitive, never renamed):
   `VECTOR`, `BM25`, `HYBRID_RRF`, `HYBRID_RRF_RERANK`.
@@ -39,6 +44,46 @@ endpoints or env vars without updating this file first.
 
 ## Resources
 
+### Authentication
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | `/api/v1/auth/register` | Public | Create a USER account: `{ "username": string, "password": string }`. `username` is trimmed, 3-64 chars, `^[A-Za-z0-9_.-]+$`; `password` is at least 8 chars and at most 72 UTF-8 bytes. The account is created with `role=USER`, `enabled=true`, BCrypt-hashed password. Returns `201` with `AuthResponse` (register-as-login, includes token). `400` validation failure; `409` username already exists (unique key is case-insensitive under the MySQL collation). |
+| POST | `/api/v1/auth/login` | Public | `{ "username": string, "password": string }`. Returns `200` with `AuthResponse`. Unknown username and wrong password return the same `401` message (`Invalid username or password`); a correct password for a disabled account returns `403` (`Account is disabled`). `400` when username/password is blank. |
+
+`AuthResponse`: `{ "token": string, "tokenType": "Bearer", "expiresIn": number, "user": { "id": string, "username": string, "role": "USER" | "ADMIN" } }` (`expiresIn` is seconds). Never includes the password hash.
+
+### Role matrix
+
+| Endpoint | Anonymous | USER | ADMIN |
+|---|---|---|---|
+| `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/health` | allowed | allowed | allowed |
+| `POST /api/v1/chat/stream` | 401 | allowed (own sessions only) | allowed (own sessions only) |
+| `GET/PUT/DELETE /api/v1/conversations/**` | 401 | own sessions only; others 404 | own sessions only; others 404 |
+| `POST /api/v1/messages/{messageId}/feedback` | 401 | own sessions' messages only; others 404 | own sessions' messages only; others 404 |
+| `GET /api/v1/knowledge-bases`, `GET /api/v1/knowledge-bases/{kbId}`, `GET /api/v1/knowledge-bases/{kbId}/documents`, `GET /api/v1/knowledge-bases/{kbId}/sample-questions`, `GET /api/v1/documents/{docId}`, `GET /api/v1/documents/{docId}/chunks`, `GET /api/v1/documents/{docId}/file` | 401 | allowed | allowed |
+| `POST/PUT/DELETE /api/v1/knowledge-bases/**` (KB writes + document upload) | 401 | 403 | allowed |
+| `DELETE /api/v1/documents/{docId}` | 401 | 403 | allowed |
+| `GET /api/v1/sample-questions`, `POST/PUT/DELETE /api/v1/sample-questions/**` | 401 | 403 | allowed |
+| `POST /api/v1/retrieval/search` | 401 | 403 | allowed |
+| `GET /api/v1/retrieval-logs/**`, `GET /api/v1/dashboard/overview`, `GET /api/v1/feedback`, `GET /api/v1/audit-logs`, `GET /api/v1/system/settings` | 401 | 403 | allowed |
+| `/api/v1/admin/users/**` | 401 | 403 | allowed |
+
+### Admin users
+
+All endpoints require `role=ADMIN`. Responses never contain `password_hash` or `token_version`; there is no hard-delete endpoint (use `enabled=false`).
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/admin/users` | Paginated list (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `keyword` (username LIKE), `role` (`USER`/`ADMIN`, invalid -> 400), `enabled` (`true`/`false`, invalid -> 400); returns `ApiResponse<PageResponse<AdminUserResponse>>` |
+| POST | `/api/v1/admin/users` | Create user: `{ "username", "password", "role" }` (`role` must be `USER` or `ADMIN`); returns `201` + `AdminUserResponse`; 400 validation; 409 duplicate username. Writes audit `USER`/`CREATE`. |
+| PUT | `/api/v1/admin/users/{id}` | Update: `{ "role"?, "enabled"? }` (null keeps existing); returns `200` + `AdminUserResponse`; 400 validation; 404 unknown user; 409 when disabling your own account or disabling/demoting the last enabled ADMIN. Writes audit `USER`/`UPDATE`. |
+| PUT | `/api/v1/admin/users/{id}/password` | Reset password: `{ "password" }` (same password rule); returns `ApiResponse.ok(null)`; 400/404. Writes audit `USER`/`UPDATE` with no password/hash in the snapshot. Does not invalidate already-issued tokens (token_version is reserved and not checked yet). |
+
+`AdminUserResponse`: `{ "id", "username", "role", "enabled", "createdAt" }`.
+
+The initial ADMIN account is not created by SQL or public registration: `AdminBootstrapRunner` creates it at startup from `ADMIN_USERNAME` / `ADMIN_PASSWORD` when the username does not exist (BCrypt-hashed, never logged). Empty `ADMIN_PASSWORD` skips bootstrap with a warning; a weak password fails startup; DB unavailability is retried (default 3 attempts x 5s) before failing startup.
+
 ### Knowledge bases
 
 | Method | Path | Description |
@@ -60,7 +105,7 @@ Knowledge base object: `{ "id", "name", "description", "documentCount", "created
 | GET | `/api/v1/documents/{docId}` | Document metadata + parse/chunk status |
 | DELETE | `/api/v1/documents/{docId}` | Delete document, its chunks, and index entries. Fixed cross-DB order: (1) delete PostgreSQL `rag_kb` (`child_chunk` → `parent_chunk`) for the document, (2) remove the document's entries from the local BM25 index, (3) delete MySQL `rag_meta` document metadata last |
 | GET | `/api/v1/documents/{docId}/chunks` | List parent chunks with child chunk counts |
-| GET | `/api/v1/documents/{docId}/file` | Stream the stored original file (`application/pdf` or DOCX); inline by default for browser preview, `?download=true` forces attachment; supports single-range `Range: bytes=...` requests (`206 Partial Content`, `Accept-Ranges: bytes`, `Content-Range`; invalid/unsatisfiable range -> `416`); unknown document or missing file -> 404; binary response (not the JSON envelope) |
+| GET | `/api/v1/documents/{docId}/file` | Stream the stored original file (`application/pdf` or DOCX); inline by default for browser preview, `?download=true` forces attachment; supports single-range `Range: bytes=...` requests (`206 Partial Content`, `Accept-Ranges: bytes`, `Content-Range`; invalid/unsatisfiable range -> `416`); unknown document or missing file -> 404; binary response (not the JSON envelope). Requires authentication (USER or ADMIN); the web UI fetches it as a Blob with the Bearer header. |
 
 Document object: `{ "id", "kbId", "filename", "mimeType", "sizeBytes", "status", "errorMessage", "chunkCount", "createdAt" }`.
 `status` enum: `PENDING`, `PARSING`, `CHUNKING`, `EMBEDDING`, `READY`, `FAILED`.
@@ -68,9 +113,9 @@ Document object: `{ "id", "kbId", "filename", "mimeType", "sizeBytes", "status",
 Upload returns `201` with the document in `PENDING`; parsing/chunking/embedding run asynchronously.
 Document lists are paginated with 1-based `page` (default 1) and `size` (default 20, max 100).
 
-### Retrieval (used by chat and by `eval/`)
+### Retrieval (used by eval/ and admin retrieval debug; ADMIN only)
 
-`POST /api/v1/retrieval/search`
+`POST /api/v1/retrieval/search` (requires `role=ADMIN`; USER gets 403. Chat uses the same retrieval pipeline internally via `/api/v1/chat/stream`.)
 
 Request:
 ```json
@@ -120,7 +165,7 @@ Response `data`:
 
 ### Chat (SSE streaming)
 
-`POST /api/v1/chat/stream` — response `text/event-stream`
+`POST /api/v1/chat/stream` — response `text/event-stream` (requires authentication: USER or ADMIN)
 
 Request:
 ```json
@@ -131,6 +176,9 @@ Request:
   "sessionId": "string | null"
 }
 ```
+
+- The authenticated user comes only from the verified JWT principal (`@AuthenticationPrincipal`); identity is never read from the request body or headers. The user id is passed explicitly into the async stream worker (SecurityContextHolder is not propagated to executor threads).
+- When `sessionId` is provided it must exist, belong to the current user and match `kbId`; otherwise 404. A new session stores `chat_session.user_id = current user`.
 
 Event order:
 1. `event: citations` — `data`: `{ "sessionId", "messageId", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (all retrieved candidates, used for the in-client filter)
@@ -163,12 +211,14 @@ Rewrite failure or unusable output falls back to the original question. Default 
 
 ### Conversations
 
+All endpoints require authentication and are always scoped to the current user (ADMIN has no bypass). Legacy sessions with `user_id IS NULL` are not returned. Another user's session is reported as 404.
+
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/v1/conversations` | List sessions, paginated: `page` 1-based (default 1), `size` (default 20, range 1-100); ordered by `updatedAt` DESC; returns `ApiResponse<PageResponse<ConversationResponse>>` |
-| GET | `/api/v1/conversations/{sessionId}/messages` | Messages with citations, ordered by `createdAt` ASC then `id` ASC; citations ordered by `rank_no` ASC; unknown session -> 404; returns `ApiResponse<List<MessageResponse>>` |
-| DELETE | `/api/v1/conversations/{sessionId}` | Delete session (FK cascades to `chat_message` -> `message_citation`; `retrieval_log` rows are kept, no FK); unknown session -> 404; returns `ApiResponse.ok(null)` |
-| PUT | `/api/v1/conversations/{sessionId}` | Rename session: body `{ "title": "string" }`; `title` is trimmed, must be non-blank and at most 255 characters (otherwise 400); unknown session -> 404; returns `ApiResponse.ok(null)` |
+| GET | `/api/v1/conversations` | List the current user's sessions, paginated: `page` 1-based (default 1), `size` (default 20, range 1-100); ordered by `updatedAt` DESC; returns `ApiResponse<PageResponse<ConversationResponse>>` |
+| GET | `/api/v1/conversations/{sessionId}/messages` | Messages of one of the current user's sessions, with citations, ordered by `createdAt` ASC then `id` ASC; citations ordered by `rank_no` ASC; unknown/foreign session -> 404; returns `ApiResponse<List<MessageResponse>>` |
+| DELETE | `/api/v1/conversations/{sessionId}` | Delete one of the current user's sessions (FK cascades to `chat_message` -> `message_citation`; `retrieval_log` rows are kept, no FK); unknown/foreign session -> 404; returns `ApiResponse.ok(null)` |
+| PUT | `/api/v1/conversations/{sessionId}` | Rename one of the current user's sessions: body `{ "title": "string" }`; `title` is trimmed, must be non-blank and at most 255 characters (otherwise 400); unknown/foreign session -> 404; returns `ApiResponse.ok(null)` |
 
 `ConversationResponse`: `{ "id", "kbId", "title", "createdAt", "updatedAt" }`.
 `MessageResponse`: `{ "id", "sessionId", "role", "content", "mode", "feedback", "suggestedQuestions": ["string"], "createdAt", "citations": [{ "parentId", "chunkIndex", "docId", "rank", "score" }] }` (`feedback` is `"UP"`, `"DOWN"` or `null`; `suggestedQuestions` is persisted for assistant messages and is `[]` when none; `citations` contains only the documents actually used by the answer).
@@ -177,9 +227,9 @@ Rewrite failure or unusable output falls back to the original question. Default 
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/v1/messages/{messageId}/feedback` | Save (or overwrite) feedback on a message: body `{ "rating": "UP" | "DOWN" }`; rating must be exactly `UP` or `DOWN` (otherwise 400); unknown messageId -> 404; stores the value in `chat_message.feedback`; returns `ApiResponse.ok(null)` |
+| POST | `/api/v1/messages/{messageId}/feedback` | Save (or overwrite) feedback on a message in one of the current user's sessions: body `{ "rating": "UP" | "DOWN" }`; rating must be exactly `UP` or `DOWN` (otherwise 400); unknown message or message in another user's session -> 404; stores the value in `chat_message.feedback`; returns `ApiResponse.ok(null)` |
 
-### Retrieval logs
+### Retrieval logs (ADMIN only)
 
 | Method | Path | Description |
 |---|---|---|
@@ -191,30 +241,34 @@ Rewrite failure or unusable output falls back to the original question. Default 
 
 ### System
 
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/api/v1/system/settings` | ADMIN | Read-only view of the current process configuration for the admin system settings page: server limits, engine architecture, chat/retrieval parameters and feature flags, LLM/embedding/reranker settings, storage paths, datasource host/port/database and live `UP`/`DOWN` status. Secrets (passwords, API keys) are never returned; only `apiKeyConfigured`/`configured` booleans. URLs are stripped of credentials/query strings. Returns `ApiResponse<SystemSettingsResponse>` |
+| GET | `/api/v1/health` | Public | Connectivity probe: `status` is `UP` when MySQL and PostgreSQL are both reachable (`DEGRADED` otherwise); `mysql`/`postgres` carry `status` (+ `error` when down); `llm` reports `configured`/`status`; `embedding` reports `provider`/`configured`/`status` (local `ollama` TCP reachability `UP`/`DOWN`, remote `CONFIGURED`, or `SKIPPED`); `reranker` reports `configured`/`provider`/`model`/`apiKeyConfigured`/`status` (local `UP`/`DOWN` via TCP probe; cloud providers `dashscope`/`openai` `CONFIGURED` when URL + model + key are complete, no TCP probe; `SKIPPED` otherwise); `warnings` lists dependency hints with sanitized URLs. Public on purpose: eval scripts and Docker healthchecks depend on it; its top-level `status` remains database-only. |
+
+### Dashboard (ADMIN only)
+
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/v1/system/settings` | Read-only view of the current process configuration for the admin system settings page: server limits, engine architecture, chat/retrieval parameters and feature flags, LLM/embedding/reranker settings, storage paths, datasource host/port/database and live `UP`/`DOWN` status. Secrets (passwords, API keys) are never returned; only `apiKeyConfigured`/`configured` booleans. URLs are stripped of credentials/query strings. Returns `ApiResponse<SystemSettingsResponse>` |
-| GET | `/api/v1/health` | Connectivity probe: `status` is `UP` when MySQL and PostgreSQL are both reachable (`DEGRADED` otherwise); `mysql`/`postgres` carry `status` (+ `error` when down); `llm` reports `configured`/`status`; `embedding` reports `provider`/`configured`/`status` (local `ollama` TCP reachability `UP`/`DOWN`, remote `CONFIGURED`, or `SKIPPED`); `reranker` reports `configured`/`provider`/`model`/`apiKeyConfigured`/`status` (local `UP`/`DOWN` via TCP probe; cloud providers `dashscope`/`openai` `CONFIGURED` when URL + model + key are complete, no TCP probe; `SKIPPED` otherwise); `warnings` lists dependency hints with sanitized URLs |
+| GET | `/api/v1/dashboard/overview` | Aggregated admin dashboard metrics: knowledge bases, documents (total/ready/processing/failed), conversations, messages, assistant messages, feedback UP/DOWN counts, retrieval logs (total and chat), average `recallMs`/`rerankMs`/`ttftMs`/`totalMs`, P95 `totalMs`, `modeDistribution`, 7-day `dailyTrend` (`date`, `messages`, `retrievals`), user aggregates `usersTotal`, `activeUsers7d` (distinct `chat_session.user_id` with a session or message in the last 7 days, NULL owners ignored), `roleDistribution` (`[{role, count}]`, ADMIN/USER zero-filled), `newUsersTrend` (`[{date, count}]`, last 7 days zero-filled). Contains aggregates only: `recentConversations` was removed and no conversation titles, message content or session ids are returned. Returns `ApiResponse<DashboardOverviewResponse>` |
 
-### Dashboard
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/api/v1/dashboard/overview` | Aggregated admin dashboard metrics: knowledge bases, documents (total/ready/processing/failed), conversations, messages, assistant messages, feedback UP/DOWN counts, retrieval logs (total and chat), average `recallMs`/`rerankMs`/`ttftMs`/`totalMs`, P95 `totalMs`, retrieval `modeDistribution`, 7-day `dailyTrend` (`date`, `messages`, `retrievals`), and `recentConversations` (top 5). Returns `ApiResponse<DashboardOverviewResponse>` |
-
-### Feedback review
+### Feedback review (ADMIN only)
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/v1/feedback` | Admin review of answer feedback (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `rating` (`UP` or `DOWN`; other values -> 400); each item contains `messageId`, `sessionId`, `sessionTitle`, `kbId`, `kbName`, `question` (nearest preceding user message), `answer`, `mode`, `rating`, `createdAt`; returns `ApiResponse<PageResponse<FeedbackRecordResponse>>` |
 
-### Audit logs
+### Audit logs (ADMIN only)
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/v1/audit-logs` | Paginated business mutation audit trail (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `bizType` (`KNOWLEDGE_BASE`/`DOCUMENT`/`CONVERSATION`/`SAMPLE_QUESTION`/`MESSAGE_FEEDBACK`), optional `operation` (`CREATE`/`UPDATE`/`DELETE`/`FEEDBACK`); invalid filters -> 400; items contain `id`, `bizType`, `bizId`, `bizName`, `operation`, `operator`, `before`/`after` (JSON snapshots or null), `createdAt`; returns `ApiResponse<PageResponse<AuditLogResponse>>` |
+| GET | `/api/v1/audit-logs` | Paginated business mutation audit trail (newest first): `page` 1-based (default 1), `size` (default 20, range 1-100), optional `bizType` (`KNOWLEDGE_BASE`/`DOCUMENT`/`CONVERSATION`/`SAMPLE_QUESTION`/`MESSAGE_FEEDBACK`/`USER`), optional `operation` (`CREATE`/`UPDATE`/`DELETE`/`FEEDBACK`); invalid filters -> 400; items contain `id`, `bizType`, `bizId`, `bizName`, `operation`, `operator`, `before`/`after` (JSON snapshots or null), `createdAt`; returns `ApiResponse<PageResponse<AuditLogResponse>>` |
+
+`operator` is the authenticated username of the caller (falling back to `system` when no authentication context exists). Async paths must pass the operator explicitly (`AuditLogService.recordAs`). `USER` audit entries: create -> `CREATE` (`after` = `{id, username, role, enabled}`); role/enabled update -> `UPDATE` (`before`/`after` = `{id, username, role, enabled}`); password reset -> `UPDATE` (`before` = `{id, username}`, `after` = `{id, username, passwordReset: true}`). Passwords, password hashes and tokens are never stored in audit snapshots.
 
 ### Sample questions
+
+`GET /api/v1/knowledge-bases/{kbId}/sample-questions` is available to any authenticated user (chat welcome screen); the admin list `GET /api/v1/sample-questions` and all writes are ADMIN only.
 
 | Method | Path | Description |
 |---|---|---|

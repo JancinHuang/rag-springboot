@@ -2,6 +2,7 @@
 import {
   ArrowLeftIcon,
   ChatIcon,
+  LogoutIcon,
   MenuFoldIcon,
   MenuUnfoldIcon,
   MoonIcon,
@@ -27,6 +28,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
 import * as conversationApi from '@/api/conversation'
+import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import { useConversationStore } from '@/stores/conversation'
 import { toErrorMessage, useKbStore } from '@/stores/kb'
@@ -40,6 +42,7 @@ const kbStore = useKbStore()
 const conversationStore = useConversationStore()
 const chatStore = useChatStore()
 const themeStore = useThemeStore()
+const authStore = useAuthStore()
 
 const kbOptions = computed(() => kbStore.items.map((kb) => ({ label: kb.name, value: kb.id })))
 const showSkeleton = computed(
@@ -98,6 +101,11 @@ function toggleSidebar(): void {
 
 function goAdmin(): void {
   void router.push('/admin/knowledge-bases')
+}
+
+function handleLogout(): void {
+  authStore.logout()
+  void router.push('/login')
 }
 
 function startNewChat(): void {
@@ -459,9 +467,16 @@ onMounted(async () => {
               </span>
             </Tooltip>
           </div>
-          <Button variant="text" @click="goAdmin">
+          <Button v-if="authStore.isAdmin" variant="text" @click="goAdmin">
             <template #icon><ArrowLeftIcon /></template>
             返回管理端
+          </Button>
+          <span class="chat-header__user" :title="authStore.user?.username">
+            {{ authStore.user?.username }}
+          </span>
+          <Button variant="text" @click="handleLogout">
+            <template #icon><LogoutIcon /></template>
+            退出
           </Button>
           <Tooltip :content="themeStore.isDark ? '切换到浅色模式' : '切换到深色模式'">
             <Button
@@ -663,6 +678,15 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.chat-header__user {
+  max-width: 140px;
+  overflow: hidden;
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-header__kb {

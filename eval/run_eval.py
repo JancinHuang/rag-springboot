@@ -114,16 +114,28 @@ def load_dataset(path):
     return rows
 
 
-def post_json(url, payload, timeout):
+def post_json(url, payload, timeout, token=None):
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json; charset=utf-8"}
-    )
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-def search(base_url, kb_id, question, mode, timeout):
+def login(base_url, username, password, timeout):
+    """Logs in as the admin user and returns (token, user_info). Never prints the token."""
+    response = post_json(base_url.rstrip("/") + "/api/v1/auth/login",
+                         {"username": username, "password": password}, timeout)
+    data = response.get("data") or {}
+    token = data.get("token")
+    if not token:
+        raise RuntimeError("login response has no token")
+    return token, data.get("user") or {}
+
+
+def search(base_url, kb_id, question, mode, timeout, token):
     payload = {
         "kbId": kb_id,
         "query": question,
@@ -131,7 +143,7 @@ def search(base_url, kb_id, question, mode, timeout):
         "topK": TOP_K,
         "rerankTopN": RERANK_TOP_N,
     }
-    return post_json(base_url.rstrip("/") + "/api/v1/retrieval/search", payload, timeout)
+    return post_json(base_url.rstrip("/") + "/api/v1/retrieval/search", payload, timeout, token)
 
 
 def hit_keys(ground_truth):
@@ -206,6 +218,26 @@ def main():
         print("Backend health is not UP: %s" % json.dumps(health, ensure_ascii=False), file=sys.stderr)
         return 2
 
+    admin_username = (env.get("ADMIN_USERNAME", "") or "admin").strip()
+    admin_password = env.get("ADMIN_PASSWORD", "")
+    if not admin_password:
+        print("REFUSING TO RUN: ADMIN_PASSWORD is empty in .env.", file=sys.stderr)
+        print("Set ADMIN_USERNAME / ADMIN_PASSWORD so the runner can log in (search requires ADMIN).",
+              file=sys.stderr)
+        return 2
+    try:
+        token, user = login(args.base_url, admin_username, admin_password, args.timeout)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:300]
+        print("Admin login failed: HTTP %d: %s" % (exc.code, body), file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001
+        print("Admin login failed: %s" % exc, file=sys.stderr)
+        return 2
+    if str(user.get("role", "")).upper() != "ADMIN":
+        print("Logged-in user is not an ADMIN: role=%s" % user.get("role"), file=sys.stderr)
+        return 2
+
     dataset = load_dataset(dataset_path)
     dataset_hash = sha256_of(dataset_path)
 
@@ -220,6 +252,7 @@ def main():
     print("kb: %s" % args.kb_id)
     print("dataset: %s (%d questions, sha256=%s)" % (dataset_path, len(dataset), dataset_hash[:16]))
     print("embedding: provider=%s model=%s dim=%d" % (provider, model, EMBEDDING_DIM))
+    print("auth: logged in as ADMIN user=%s" % user.get("username", admin_username))
     print("topK=%d rerankTopN=%d rrfK=%d seed=%d" % (TOP_K, RERANK_TOP_N, RRF_K, SEED))
     print()
 
@@ -239,7 +272,7 @@ def main():
 
         for record in dataset:
             try:
-                response = search(args.base_url, args.kb_id, record["question"], mode, args.timeout)
+                response = search(args.base_url, args.kb_id, record["question"], mode, args.timeout, token)
             except urllib.error.HTTPError as exc:
                 errors += 1
                 body = exc.read().decode("utf-8", "replace")[:300]
@@ -320,6 +353,10 @@ def main():
         "createdAt": datetime.now().isoformat(timespec="seconds"),
         "backendUrl": args.base_url,
         "kbId": args.kb_id,
+        "auth": {
+            "mode": "bearer",
+            "user": user.get("username", admin_username),
+        },
         "embeddingProvider": provider,
         "embeddingModel": model,
         "embeddingDim": EMBEDDING_DIM,
@@ -347,6 +384,7 @@ def main():
             "HYBRID_RRF_RERANK normally returns at most rerankTopN=5 rows.",
             "verified=false means a mode silently degraded (e.g. reranker auth/timeout): not valid for the thesis.",
             "Placeholder embeddings would invalidate this run; the runner refuses to start in that mode.",
+            "Search calls require an ADMIN bearer token: the runner logs in with ADMIN_USERNAME/ADMIN_PASSWORD from .env.",
         ],
         "wallClockSeconds": elapsed,
     }

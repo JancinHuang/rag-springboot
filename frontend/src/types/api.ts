@@ -7,6 +7,44 @@
  * offset-less parsing assumption.
  */
 
+/** Application roles carried by the JWT and stored in the `user` table. */
+export type UserRole = 'USER' | 'ADMIN'
+
+export interface AuthUser {
+  id: string
+  username: string
+  role: UserRole
+}
+
+/** POST /api/v1/auth/login and /api/v1/auth/register response. */
+export interface AuthResponse {
+  token: string
+  tokenType: string
+  /** Token lifetime in seconds. */
+  expiresIn: number
+  user: AuthUser
+}
+
+/** Admin user management row; never includes password hashes. */
+export interface AdminUserResponse {
+  id: string
+  username: string
+  role: UserRole
+  enabled: boolean
+  createdAt: string
+}
+
+export interface AdminUserCreateRequest {
+  username: string
+  password: string
+  role: UserRole
+}
+
+export interface AdminUserUpdateRequest {
+  role?: UserRole
+  enabled?: boolean
+}
+
 export interface KnowledgeBaseResponse {
   id: string
   name: string
@@ -246,14 +284,17 @@ export interface DashboardDailyCount {
   retrievals: number
 }
 
-export interface DashboardRecentConversation {
-  id: string
-  title: string | null
-  kbName: string | null
-  updatedAt: string
+export interface DashboardRoleCount {
+  role: string
+  count: number
 }
 
-/** GET /api/v1/dashboard/overview. */
+export interface DashboardUserDailyCount {
+  date: string
+  count: number
+}
+
+/** GET /api/v1/dashboard/overview. Aggregates only; no conversation titles/content. */
 export interface DashboardOverviewResponse {
   knowledgeBases: number
   documents: number
@@ -272,9 +313,12 @@ export interface DashboardOverviewResponse {
   avgTtftMs: number
   avgTotalMs: number
   p95TotalMs: number
+  usersTotal: number
+  activeUsers7d: number
   modeDistribution: DashboardModeCount[]
   dailyTrend: DashboardDailyCount[]
-  recentConversations: DashboardRecentConversation[]
+  roleDistribution: DashboardRoleCount[]
+  newUsersTrend: DashboardUserDailyCount[]
 }
 
 /** Configured chat welcome-screen example question (per knowledge base). */

@@ -38,15 +38,35 @@ CREATE TABLE IF NOT EXISTS document (
     CONSTRAINT fk_document_kb FOREIGN KEY (kb_id) REFERENCES knowledge_base (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Application users for JWT authentication. `user` is backticked because USER is a
+-- MySQL built-in function name. Passwords are BCrypt hashes; token_version is reserved
+-- for future "invalidate all tokens" support and is not checked in slice 1.
+CREATE TABLE IF NOT EXISTS `user` (
+    id             CHAR(36)     NOT NULL,
+    username       VARCHAR(64)  NOT NULL,
+    password_hash  VARCHAR(100) NOT NULL,
+    role           VARCHAR(16)  NOT NULL DEFAULT 'USER',   -- USER|ADMIN
+    enabled        TINYINT(1)   NOT NULL DEFAULT 1,
+    token_version  INT          NOT NULL DEFAULT 0,        -- reserved; not checked in slice 1
+    created_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- user_id is the conversation owner; NULL for legacy rows created before auth existed.
+-- Legacy NULL sessions are hidden from every user (including ADMIN).
 CREATE TABLE IF NOT EXISTS chat_session (
     id            CHAR(36)     NOT NULL,
     kb_id         CHAR(36)     NOT NULL,
+    user_id       CHAR(36)              DEFAULT NULL,
     title         VARCHAR(255)          DEFAULT NULL,
     created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     KEY idx_session_kb (kb_id, updated_at),
-    CONSTRAINT fk_session_kb FOREIGN KEY (kb_id) REFERENCES knowledge_base (id) ON DELETE CASCADE
+    KEY idx_session_user (user_id, updated_at),
+    CONSTRAINT fk_session_kb FOREIGN KEY (kb_id) REFERENCES knowledge_base (id) ON DELETE CASCADE,
+    CONSTRAINT fk_session_user FOREIGN KEY (user_id) REFERENCES `user` (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS chat_message (
@@ -94,7 +114,7 @@ CREATE TABLE IF NOT EXISTS sample_question (
 -- Audit trail for business mutations (knowledge base/document/conversation/sample question/feedback).
 CREATE TABLE IF NOT EXISTS audit_log (
     id            BIGINT       NOT NULL AUTO_INCREMENT,
-    biz_type      VARCHAR(32)  NOT NULL,                 -- KNOWLEDGE_BASE|DOCUMENT|CONVERSATION|SAMPLE_QUESTION|MESSAGE_FEEDBACK
+    biz_type      VARCHAR(32)  NOT NULL,                 -- KNOWLEDGE_BASE|DOCUMENT|CONVERSATION|SAMPLE_QUESTION|MESSAGE_FEEDBACK|USER
     biz_id        VARCHAR(64)  NOT NULL,
     biz_name      VARCHAR(255)          DEFAULT NULL,
     operation     VARCHAR(16)  NOT NULL,                 -- CREATE|UPDATE|DELETE|FEEDBACK

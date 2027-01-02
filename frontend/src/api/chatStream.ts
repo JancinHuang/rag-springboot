@@ -1,6 +1,15 @@
+import { clearAuth } from '@/utils/authStorage'
 import { ApiError } from './request'
 
 import type { ChatCitation, RetrievalMode, RetrievalTelemetry } from '@/types/api'
+
+function redirectToLogin(): void {
+  clearAuth()
+  if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+    const redirect = `${window.location.pathname}${window.location.search}`
+    window.location.assign(`/login?redirect=${encodeURIComponent(redirect)}`)
+  }
+}
 
 export interface ChatStreamRequest {
   kbId: string
@@ -105,6 +114,9 @@ export async function chatStream(
       }
     } catch {
       // Non-JSON error body: keep the HTTP status / statusText.
+    }
+    if (response.status === 401) {
+      redirectToLogin()
     }
     throw new ApiError(code, message)
   }

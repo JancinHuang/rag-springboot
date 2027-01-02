@@ -11,7 +11,8 @@ import org.springframework.stereotype.Repository;
 import com.ragkb.dto.ConversationResponse;
 
 /**
- * MySQL rag_meta access for chat_session.
+ * MySQL rag_meta access for chat_session. Every read/ownership check is scoped by user_id;
+ * legacy rows with user_id = NULL are intentionally invisible to all users (including ADMIN).
  */
 @Repository
 public class ChatSessionRepository {
@@ -22,30 +23,31 @@ public class ChatSessionRepository {
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
     }
 
-    public boolean existsById(String id) {
-        Integer count = mysqlJdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM chat_session WHERE id = ?", Integer.class, id);
+    public Optional<String> findKbIdByIdAndUserId(String id, String userId) {
+        List<String> rows = mysqlJdbcTemplate.query(
+                "SELECT kb_id FROM chat_session WHERE id = ? AND user_id = ?",
+                (rs, rowNum) -> rs.getString("kb_id"), id, userId);
+        return rows.stream().findFirst();
+    }
+
+    public boolean existsByIdAndUserId(String id, String userId) {
+        Long count = mysqlJdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM chat_session WHERE id = ? AND user_id = ?",
+                Long.class, id, userId);
         return count != null && count > 0;
     }
 
-    public Optional<String> findKbIdById(String id) {
+    public Optional<String> findTitleByIdAndUserId(String id, String userId) {
         List<String> rows = mysqlJdbcTemplate.query(
-                "SELECT kb_id FROM chat_session WHERE id = ?",
-                (rs, rowNum) -> rs.getString("kb_id"), id);
-        return rows.stream().findFirst();
+                "SELECT title FROM chat_session WHERE id = ? AND user_id = ?",
+                (rs, rowNum) -> rs.getString("title"), id, userId);
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
     }
 
-    public Optional<String> findTitleById(String id) {
-        List<String> rows = mysqlJdbcTemplate.query(
-                "SELECT title FROM chat_session WHERE id = ?",
-                (rs, rowNum) -> rs.getString("title"), id);
-        return rows.stream().findFirst();
-    }
-
-    public int insert(String id, String kbId, String title) {
+    public int insert(String id, String kbId, String title, String userId) {
         return mysqlJdbcTemplate.update(
-                "INSERT INTO chat_session (id, kb_id, title) VALUES (?, ?, ?)",
-                id, kbId, title);
+                "INSERT INTO chat_session (id, kb_id, user_id, title) VALUES (?, ?, ?, ?)",
+                id, kbId, userId, title);
     }
 
     public int touch(String id) {
@@ -58,10 +60,10 @@ public class ChatSessionRepository {
                 "UPDATE chat_session SET title = ? WHERE id = ?", title, id);
     }
 
-    public List<ConversationResponse> findAll(int limit, int offset) {
+    public List<ConversationResponse> findAllByUserId(String userId, int limit, int offset) {
         return mysqlJdbcTemplate.query(
                 "SELECT id, kb_id, title, created_at, updated_at FROM chat_session "
-                        + "ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+                        + "WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
                 (rs, rowNum) -> {
                     ConversationResponse row = new ConversationResponse();
                     row.setId(rs.getString("id"));
@@ -73,11 +75,12 @@ public class ChatSessionRepository {
                     row.setUpdatedAt(updated == null ? null : updated.toLocalDateTime());
                     return row;
                 },
-                limit, offset);
+                userId, limit, offset);
     }
 
-    public long countAll() {
-        Long count = mysqlJdbcTemplate.queryForObject("SELECT COUNT(*) FROM chat_session", Long.class);
+    public long countByUserId(String userId) {
+        Long count = mysqlJdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM chat_session WHERE user_id = ?", Long.class, userId);
         return count == null ? 0 : count;
     }
 

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { FileIcon, FilePdfIcon } from 'tdesign-icons-vue-next'
-import { Button, Dialog, Empty, Skeleton, Tooltip } from 'tdesign-vue-next'
-import { computed, ref, watch } from 'vue'
+import { Button, Dialog, Empty, MessagePlugin, Skeleton, Tooltip } from 'tdesign-vue-next'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import * as documentApi from '@/api/document'
+import { toErrorMessage } from '@/stores/kb'
 import type { ChatCitation } from '@/types/api'
 import {
   documentMime,
@@ -22,6 +23,11 @@ const props = defineProps<{
 const visible = ref(false)
 const activeDocId = ref<string | null>(null)
 const loading = ref(false)
+const loadError = ref<string | null>(null)
+/** Object URL of the currently previewed PDF blob (created from an authenticated fetch). */
+const previewUrl = ref('')
+const objectUrls = new Set<string>()
+let newTabRevokeTimer: number | null = null
 
 watch(
   [() => props.kbId, () => props.citations],
@@ -43,12 +49,47 @@ const activeMime = computed(() =>
   activeDocId.value ? documentMime(activeDocId.value) : '',
 )
 const activeIsPdf = computed(() => activeMime.value === 'application/pdf')
-const activeFileUrl = computed(() =>
-  activeDocId.value ? documentApi.fileUrl(activeDocId.value) : '',
-)
-const activeDownloadUrl = computed(() =>
-  activeDocId.value ? documentApi.fileUrl(activeDocId.value, true) : '',
-)
+
+function trackUrl(url: string): string {
+  objectUrls.add(url)
+  return url
+}
+
+function revokeUrl(url: string | null | undefined): void {
+  if (url && objectUrls.delete(url)) {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function revokePreview(): void {
+  if (previewUrl.value) {
+    revokeUrl(previewUrl.value)
+    previewUrl.value = ''
+  }
+}
+
+function clearNewTabTimer(): void {
+  if (newTabRevokeTimer !== null) {
+    window.clearTimeout(newTabRevokeTimer)
+    newTabRevokeTimer = null
+  }
+}
+
+watch(visible, (open) => {
+  if (!open) {
+    revokePreview()
+    loadError.value = null
+  }
+})
+
+onBeforeUnmount(() => {
+  clearNewTabTimer()
+  revokePreview()
+  for (const url of Array.from(objectUrls)) {
+    URL.revokeObjectURL(url)
+  }
+  objectUrls.clear()
+})
 
 function citationTooltip(docId: string): string {
   return `来源：${documentName(docId)} · 点击查看原文`
@@ -61,41 +102,81 @@ function docIcon(docId: string) {
   return isDocx ? FileIcon : FilePdfIcon
 }
 
-/** Opens the cited document's original file (whole PDF) in the preview dialog. */
+/**
+ * Opens the cited document's original file (whole PDF) in the preview dialog.
+ * The file endpoint requires Authorization, so the PDF is fetched as a Blob and
+ * displayed through an object URL; DOCX (no inline preview) is fetched on download only.
+ */
 async function openCitation(docId: string): Promise<void> {
+  if (activeDocId.value !== docId) {
+    revokePreview()
+  }
   activeDocId.value = docId
   visible.value = true
   loading.value = true
+  loadError.value = null
   try {
     await ensureDocumentInfo(docId, props.kbId)
+    if (activeDocId.value !== docId) {
+      return
+    }
+    if (documentMime(docId) !== 'application/pdf') {
+      return
+    }
+    const blob = await documentApi.fetchFile(docId)
+    if (activeDocId.value !== docId) {
+      return
+    }
+    revokePreview()
+    previewUrl.value = trackUrl(URL.createObjectURL(blob))
+  } catch (error) {
+    if (activeDocId.value === docId) {
+      loadError.value = toErrorMessage(error)
+    }
   } finally {
-    loading.value = false
+    if (activeDocId.value === docId) {
+      loading.value = false
+    }
   }
 }
 
 function openInNewTab(): void {
-  if (!activeDocId.value) {
+  if (!previewUrl.value) {
     return
   }
-  const link = document.createElement('a')
-  link.href = activeFileUrl.value
-  link.target = '_blank'
-  link.rel = 'noopener noreferrer'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
+  const url = previewUrl.value
+  window.open(url, '_blank', 'noopener,noreferrer')
+  // Do not revoke immediately: the new tab still needs the blob URL to render.
+  // Revoke after a grace period (or on dialog close / unmount).
+  clearNewTabTimer()
+  newTabRevokeTimer = window.setTimeout(() => {
+    newTabRevokeTimer = null
+    if (previewUrl.value !== url) {
+      revokeUrl(url)
+    }
+  }, 60000)
 }
 
-function downloadOriginal(): void {
+async function downloadOriginal(): Promise<void> {
   if (!activeDocId.value) {
     return
   }
-  const link = document.createElement('a')
-  link.href = activeDownloadUrl.value
-  link.rel = 'noopener'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
+  const docId = activeDocId.value
+  try {
+    const blob = await documentApi.fetchFile(docId, true)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = documentName(docId)
+    link.rel = 'noopener'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    // Revoke shortly after the click so the browser has time to start the download.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (error) {
+    MessagePlugin.error(toErrorMessage(error))
+  }
 }
 </script>
 
@@ -138,7 +219,9 @@ function downloadOriginal(): void {
           </span>
         </div>
         <div class="citation-dialog__actions">
-          <Button size="small" variant="outline" @click="openInNewTab">新标签页打开</Button>
+          <Button size="small" variant="outline" :disabled="!previewUrl" @click="openInNewTab">
+            新标签页打开
+          </Button>
           <Button size="small" variant="outline" @click="downloadOriginal">下载原文</Button>
         </div>
       </div>
@@ -147,6 +230,13 @@ function downloadOriginal(): void {
         <Skeleton theme="paragraph" :row-col="[{ width: '100%', height: '16px' }]" />
         <Skeleton theme="paragraph" :row-col="[{ width: '100%', height: '16px' }]" />
         <Skeleton theme="paragraph" :row-col="[{ width: '70%', height: '16px' }]" />
+      </div>
+      <div v-else-if="loadError" class="citation-dialog__state">
+        <Empty title="无法加载原文" :description="loadError">
+          <template #action>
+            <Button theme="primary" variant="outline" @click="downloadOriginal">下载原文</Button>
+          </template>
+        </Empty>
       </div>
       <div v-else-if="!activeMime" class="citation-dialog__state">
         <Empty
@@ -159,11 +249,18 @@ function downloadOriginal(): void {
         </Empty>
       </div>
       <iframe
-        v-else-if="activeIsPdf"
+        v-else-if="activeIsPdf && previewUrl"
         class="citation-pdf"
-        :src="activeFileUrl"
+        :src="previewUrl"
         :title="`${documentName(activeDocId)} 原文`"
       />
+      <div v-else-if="activeIsPdf" class="citation-dialog__state">
+        <Empty title="无法预览原文" description="原文尚未加载完成，可尝试下载原文。">
+          <template #action>
+            <Button theme="primary" variant="outline" @click="downloadOriginal">下载原文</Button>
+          </template>
+        </Empty>
+      </div>
       <div v-else class="citation-dialog__state">
         <Empty
           title="暂不支持在线预览该文档"

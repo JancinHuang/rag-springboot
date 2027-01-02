@@ -1,10 +1,10 @@
 # scripts/run-backend.ps1
 # Loads the 10 datasource variables (required) plus the 4 embedding variables, the reranker
-# variables (RERANKER_URL, RERANKER_PROVIDER, RERANKER_API_KEY, RERANKER_MODEL) and
-# the LLM variables (LLM_MODEL, LLM_BASE_URL, LLM_API_KEY; optional, may be empty: embedding
-# falls back to placeholder mode, reranker falls back to HYBRID_RRF, empty LLM config means
-# chat streaming is unavailable) from <repo-root>/.env into this process as environment
-# variables, then starts the backend with `mvn spring-boot:run`.
+# variables (RERANKER_URL, RERANKER_PROVIDER, RERANKER_API_KEY, RERANKER_MODEL), the LLM
+# variables (LLM_MODEL, LLM_BASE_URL, LLM_API_KEY) and the auth variables (JWT_SECRET,
+# JWT_EXPIRATION, ADMIN_USERNAME, ADMIN_PASSWORD; optional here, but the backend fails
+# startup when JWT_SECRET is missing/invalid) from <repo-root>/.env into this process as
+# environment variables, then starts the backend with `mvn spring-boot:run`.
 # Never prints secret values and never stores them in the script.
 [CmdletBinding()]
 param()
@@ -32,7 +32,11 @@ $reranker = @('RERANKER_URL', 'RERANKER_PROVIDER', 'RERANKER_API_KEY', 'RERANKER
 # Optional chat LLM settings; empty/unset means chat streaming is unavailable.
 $llm = @('LLM_MODEL', 'LLM_BASE_URL', 'LLM_API_KEY')
 
-$optional = $embedding + $reranker + $llm
+# Auth settings: JWT_SECRET is required by the backend (it fails fast when missing/invalid);
+# ADMIN_PASSWORD empty skips initial-admin bootstrap; JWT_EXPIRATION defaults to 30m.
+$auth = @('JWT_SECRET', 'JWT_EXPIRATION', 'ADMIN_USERNAME', 'ADMIN_PASSWORD')
+
+$optional = $embedding + $reranker + $llm + $auth
 $allowed = $required + $optional
 
 if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {

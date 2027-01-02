@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
 import AdminLayout from '@/layouts/AdminLayout.vue'
+import { useAuthStore } from '@/stores/auth'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -8,9 +9,15 @@ const routes: RouteRecordRaw[] = [
     redirect: '/admin/dashboard',
   },
   {
+    path: '/login',
+    name: 'Login',
+    component: () => import('@/views/LoginView.vue'),
+    meta: { title: '登录', public: true },
+  },
+  {
     path: '/chat',
     component: () => import('@/layouts/ChatLayout.vue'),
-    meta: { title: '对话' },
+    meta: { title: '对话', requiresAuth: true },
     children: [
       {
         path: '',
@@ -31,7 +38,7 @@ const routes: RouteRecordRaw[] = [
     path: '/admin',
     component: AdminLayout,
     redirect: '/admin/dashboard',
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, roles: ['ADMIN'] },
     children: [
       {
         path: 'dashboard',
@@ -57,6 +64,12 @@ const routes: RouteRecordRaw[] = [
         // to the catch-all redirect below (/admin/knowledge-bases).
         path: 'conversations',
         redirect: '/admin/knowledge-bases',
+      },
+      {
+        path: 'users',
+        name: 'Users',
+        component: () => import('@/views/admin/Users.vue'),
+        meta: { requiresAuth: true, title: '用户管理' },
       },
       {
         path: 'retrieval-logs',
@@ -107,12 +120,36 @@ const router = createRouter({
   routes,
 })
 
-// Route guard hook: authentication is not implemented yet (the backend has no
-// auth endpoints), so `requiresAuth` is declarative only. When auth lands, add:
-//   if (to.meta.requiresAuth && !useAuthStore().isAuthenticated) return '/login'
+// Route guard: /login is public; /chat requires any authenticated user; /admin requires ADMIN.
+// An expired or missing session redirects to /login?redirect=<internal path>.
 router.beforeEach((to, _from, next) => {
   const title = to.meta.title as string | undefined
   document.title = title ? `${title} | 智能知识库系统` : '智能知识库系统'
+
+  const auth = useAuthStore()
+  const valid = auth.ensureValid()
+  const isPublic = to.matched.some((record) => record.meta.public)
+  const requiresAuth = to.matched.some((record) => record.meta.requiresAuth)
+  const requiredRoles = to.matched.flatMap(
+    (record) => (record.meta.roles as string[] | undefined) ?? [],
+  )
+
+  if (isPublic) {
+    if (valid) {
+      next(auth.isAdmin ? '/admin/dashboard' : '/chat')
+      return
+    }
+    next()
+    return
+  }
+  if (requiresAuth && !valid) {
+    next({ path: '/login', query: { redirect: to.fullPath } })
+    return
+  }
+  if (requiredRoles.length > 0 && !requiredRoles.some((role) => auth.user?.role === role)) {
+    next(auth.isAdmin ? '/admin/dashboard' : '/chat')
+    return
+  }
   next()
 })
 

@@ -1,6 +1,6 @@
 # 智能知识库系统（基于 Spring Boot 与 RAG 架构）
 
-一个面向毕业设计的本地 RAG 知识库问答系统：支持 PDF/DOCX 文档上传与解析、父子分块与向量化、BM25 / 向量 / RRF 混合检索 / Cross-encoder 精排四种检索模式、SSE 流式问答、按 PDF 聚合的参考来源与原文预览、会话管理、回答反馈、推荐追问，以及管理端运行概览、检索日志、检索调试和系统设置页面。
+一个面向毕业设计的本地 RAG 知识库问答系统：支持 JWT 登录/注册与 USER/ADMIN 两层角色（管理端用户管理、按登录用户隔离会话）、PDF/DOCX 文档上传与解析、父子分块与向量化、BM25 / 向量 / RRF 混合检索 / Cross-encoder 精排四种检索模式、SSE 流式问答、按 PDF 聚合的参考来源与原文预览、会话管理、回答反馈、推荐追问，以及管理端运行概览、检索日志、检索调试和系统设置页面。
 
 ## 功能概览
 
@@ -10,6 +10,7 @@
 |---|---|---|
 | 运行概览 | `/admin/dashboard` | 知识库/文档/会话/消息/反馈/检索调用统计、近 7 天趋势、检索模式分布、检索性能、最近会话 |
 | 知识库 | `/admin/knowledge-bases` | 知识库 CRUD、名称搜索 |
+| 用户管理 | `/admin/users` | 用户列表（keyword/role/enabled 筛选、分页）、新建用户、修改角色/启用状态、重置密码；不能禁用自己或禁用/降级最后一个启用 ADMIN；不提供查看用户会话入口 |
 | 文档管理 | `/admin/knowledge-bases/:kbId/documents` | 拖拽上传、解析/分块/向量化状态轮询、文件名搜索 + 状态筛选、分块查看、删除 |
 | 检索日志 | `/admin/retrieval-logs` | `retrieval_log` 分页查询（模式/知识库/关键词筛选）、阶段耗时、命中结果详情、跳转会话 |
 | 检索调试 | `/admin/retrieval` | 四种检索模式调试、telemetry 展示、content 预览与全文 Tooltip |
@@ -20,6 +21,7 @@
 
 ### 对话端（`/chat/*`）
 
+- 登录/注册页（`/login`，JWT 无状态认证）：ADMIN 登录后进入管理端，USER 仅可使用对话端与知识库/文档只读内容；所有会话与消息反馈按当前登录用户隔离（ADMIN 也只能看自己的会话）
 - 知识库选择（会话开始后锁定）、SSE 流式回答、停止生成、Enter 发送 / Shift+Enter 换行
 - 欢迎页按当前知识库展示管理端配置的示例问题（未配置则不显示），点击填入输入框
 - 会话历史：搜索、重命名、删除、按时间显示、侧边栏折叠
@@ -30,7 +32,7 @@
 
 ## 技术栈
 
-- **后端**：Spring Boot 3.4.4 / Java 17 / Maven 3.9，JDBC（JdbcTemplate）
+- **后端**：Spring Boot 3.4.4 / Java 17 / Maven 3.9，JDBC（JdbcTemplate），Spring Security 6（`SecurityFilterChain`，无状态 JWT）+ JJWT 0.13（HS256）+ BCrypt
 - **存储**：MySQL 8.0（`rag_meta` 元数据、会话、反馈、检索日志）+ PostgreSQL + pgvector（`rag_kb` 父子分块与 1024 维向量）+ 本地 Lucene BM25 索引
 - **外部模型**：OpenAI 兼容 Chat LLM（如 DashScope）、Embedding（`placeholder` / `openai` / `ollama`，默认本地 Ollama `bge-m3`，可切云端兼容 API）、Cross-encoder Reranker（`local` 本地 tiebreak / `dashscope` 通义 qwen3-rerank / `openai` 兼容端点，按 `RERANKER_PROVIDER` 切换；失败自动降级为 `HYBRID_RRF`）
 - **前端**：Vue 3 + TypeScript + Vite 7 + TDesign Vue Next + Pinia + Vue Router + Axios + markdown-it
@@ -41,7 +43,7 @@
 - [`docs/api-contract.md`](docs/api-contract.md)：全部 REST/SSE 接口契约
 - [`docs/db-schema.sql`](docs/db-schema.sql)：MySQL 与 PostgreSQL 建表脚本
 - [`docs/eval-spec.md`](docs/eval-spec.md)：检索评测配置与指标定义
-- [`docs/testing.md`](docs/testing.md)：测试策略、39 个后端单元测试、接口/UI 冒烟与评测结果记录
+- [`docs/testing.md`](docs/testing.md)：测试策略、140 个后端单元测试、接口/UI 冒烟与评测结果记录
 - [`docs/migrations/`](docs/migrations/)：已有数据库的增量迁移脚本
 
 ## 目录结构
@@ -83,6 +85,13 @@ MYSQL_DB=rag_meta
 MYSQL_USER=root
 MYSQL_PASSWORD=<强密码>
 
+# 鉴权（必填；JWT_SECRET 为 base64 且解码后至少 32 字节，可用 `openssl rand -base64 48` 生成）
+JWT_SECRET=<随机 base64 密钥>
+JWT_EXPIRATION=30m
+# 初始 ADMIN（首次启动且用户名不存在时创建；ADMIN_PASSWORD 为空跳过并告警，弱密码启动失败）
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=<管理员初始密码>
+
 # Chat LLM（OpenAI 兼容，DashScope）
 LLM_MODEL=qwen-max
 LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
@@ -103,6 +112,7 @@ RERANKER_API_KEY=            # 可空，回退 EMBEDDING_API_KEY
 
 说明：
 - `EMBEDDING_PROVIDER` / `RERANKER_PROVIDER` 在 compose 中默认就是 `openai` / `dashscope`，不写也会用云端；真实 API Key 必须填。
+- 鉴权变量会透传给 `backend` 容器：`JWT_SECRET` 必填（缺失/非法时后端启动失败），`ADMIN_PASSWORD` 为空时跳过初始管理员创建并告警。`eval/run_eval.py` 与 `e2e/smoke.mjs` 也读取 `.env` 中的 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 以管理员身份登录。
 - `DB_HOST` / `MYSQL_HOST` 在 compose 中被固定为 `postgres` / `mysql`（`.env` 里的 `127.0.0.1` 仅本地脚本使用，容器忽略）。不要给 mysql 容器设置 `MYSQL_USER=root`（官方镜像会拒绝），后端以 `root` + `MYSQL_PASSWORD` 连接。
 - 云端 Reranker 在 `/api/v1/health` 中返回 `CONFIGURED`（不做 TCP 探测），`/admin/settings` 可看到 provider / model / API Key 状态。
 - **切换 Embedding 模型需要重新向量化已有文档**：新服务器是空库，首次部署后直接上传文档即可；若复用旧本地库数据，旧向量（bge-m3）与云端模型不兼容，需重新上传。
@@ -139,7 +149,7 @@ docker compose up -d --build backend frontend   # 只重建应用镜像
 
 - JDK 17、Maven 3.9、Node.js 20+
 - MySQL 8.0（本机服务，端口默认 3306）
-- PostgreSQL 16+ 并安装 `pgvector` 扩展（端口默认 5432）
+- PostgreSQL 16+ 并安装 `pgvector` 扩展（端口默认 5432）。本机 PostgreSQL 17 未注册为 Windows 服务，重启机器后需先手动启动（见「4. 启动依赖服务」），否则 `/api/v1/health` 会显示 `postgres: DOWN`、顶层 `status` 为 `DEGRADED`，向量/混合检索与评测不可用
 - 本地 Ollama（端口 11434，拉取 `bge-m3`）——仅 `EMBEDDING_PROVIDER=ollama`（默认本地模式）时需要；改用云端 Embedding 时可跳过
 - 本地 Reranker 服务（端口 11435，OpenAI 兼容 `/v1/rerank`）——仅 `RERANKER_PROVIDER=local`（默认）时需要，可选，未配置/不可达时自动降级；改用云端 Reranker 时可跳过
 - 可用的 Chat LLM API（DashScope 等 OpenAI 兼容接口）
@@ -150,7 +160,9 @@ docker compose up -d --build backend frontend   # 只重建应用镜像
 Copy-Item .env.example .env
 ```
 
-按 `.env.example` 填写：`DB_*`（PostgreSQL）、`MYSQL_*`（MySQL）、`LLM_*`、`EMBEDDING_*`、`RERANKER_PROVIDER`、`RERANKER_URL`、`RERANKER_API_KEY`、`RERANKER_MODEL`。`.env` 已在 `.gitignore` 中，不要提交。
+按 `.env.example` 填写：`DB_*`（PostgreSQL）、`MYSQL_*`（MySQL）、`LLM_*`、`EMBEDDING_*`、`RERANKER_PROVIDER`、`RERANKER_URL`、`RERANKER_API_KEY`、`RERANKER_MODEL`，以及鉴权变量 `JWT_SECRET`（必填，base64 ≥32 字节，如 `openssl rand -base64 48`）、`JWT_EXPIRATION`（默认 `30m`）、`ADMIN_USERNAME`（默认 `admin`）、`ADMIN_PASSWORD`（初始管理员密码，为空则跳过创建并告警）。`.env` 已在 `.gitignore` 中，不要提交。
+
+> 已有数据库升级到鉴权版本需要执行 `docs/migrations/005_add_user_and_session_owner.sql`（新增 `user` 表与 `chat_session.user_id`）；全新数据库直接执行最新 `docs/db-schema.sql` 即可。
 
 #### 服务器无 GPU：切换云端 API（可选）
 
@@ -186,11 +198,19 @@ ALTER TABLE chat_message ADD COLUMN feedback VARCHAR(8) DEFAULT NULL AFTER mode;
 ALTER TABLE chat_message ADD COLUMN suggested_questions TEXT DEFAULT NULL AFTER feedback;
 -- docs/migrations/003_add_sample_question.sql（新建 sample_question 表，见文件内容）
 -- docs/migrations/004_add_audit_log.sql（新建 audit_log 表，见文件内容）
+-- docs/migrations/005_add_user_and_session_owner.sql（新建 user 表并给 chat_session 加 user_id，见文件内容）
 ```
 
 ### 4. 启动依赖服务
 
-- 启动 MySQL、PostgreSQL。
+- 启动 MySQL、PostgreSQL。MySQL 为本机 Windows 服务；**PostgreSQL 17 未注册为 Windows 服务，重启机器后需先手动启动**（否则 `/api/v1/health` 会变为 `DEGRADED`）：
+
+```powershell
+& 'D:\Program Files\PostgreSQL\17\bin\pg_ctl.exe' start -D 'D:\Program Files\PostgreSQL\17\data'
+# 可选：确认 5432 就绪
+& 'D:\Program Files\PostgreSQL\17\bin\pg_isready.exe' -h 127.0.0.1 -p 5432
+```
+
 - 启动 Ollama 并准备 Embedding 模型（示例）：
 
 ```powershell
@@ -215,7 +235,19 @@ powershell -ExecutionPolicy Bypass -File scripts/run-backend.ps1
 curl.exe --noproxy "*" http://127.0.0.1:8080/api/v1/health
 ```
 
-> 顶层 `status` 仍表示两个数据库是否可用（`UP`/`DEGRADED`），与评测脚本兼容；`llm` / `embedding` / `reranker`（含 `provider` / `apiKeyConfigured`）与 `warnings` 单独给出依赖提示。
+> 顶层 `status` 仍表示两个数据库是否可用（`UP`/`DEGRADED`），与评测脚本兼容；`llm` / `embedding` / `reranker`（含 `provider` / `apiKeyConfigured`）与 `warnings` 单独给出依赖提示。`/api/v1/health` 保持公开（无需 token），其余接口均需 `Authorization: Bearer <token>`。
+
+登录示例（管理员账号由 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 在启动时创建）：
+
+```powershell
+curl.exe --noproxy "*" -X POST http://127.0.0.1:8080/api/v1/auth/login `
+  -H "Content-Type: application/json" `
+  -d '{"username":"admin","password":"<ADMIN_PASSWORD>"}'
+# 返回 { code: 0, data: { token, tokenType: "Bearer", expiresIn, user: { id, username, role } } }
+# 后续请求携带：Authorization: Bearer <token>
+```
+
+普通用户可通过 `POST /api/v1/auth/register` 自助注册（固定 `USER` 角色）；`POST /api/v1/retrieval/search`、管理端接口与知识库/文档/示例问题写操作仅 ADMIN 可访问。
 
 ### 6. 启动前端
 
@@ -232,6 +264,7 @@ npm run dev
 常用应用属性（非环境变量）：
 
 - `app.chat.sse-timeout-ms`（默认 120000）、`app.chat.history-messages`（默认 6）
+- `app.auth.jwt.secret`（来自 `JWT_SECRET`，缺失/非法启动失败）、`app.auth.jwt.expiration`（来自 `JWT_EXPIRATION`，默认 `30m`）；`app.auth.admin.username` / `app.auth.admin.password`（来自 `ADMIN_USERNAME` / `ADMIN_PASSWORD`）、`app.auth.admin.bootstrap-retry-attempts`（默认 3）、`bootstrap-retry-delay-ms`（默认 5000，Docker 首次启动等待 MySQL 就绪，重试耗尽则启动失败）
 - `app.chat.query-rewrite-enabled`（默认 `false`）：开启后检索前用 LLM 改写问题；失败自动回退原问题；原始问题仍用于回答提示词、标题、消息与检索日志
 - `app.llm.*`（超时、重试 `max-retries`/`retry-backoff-ms`、温度）、`app.embedding.*`：超时与批大小参数
 - `app.reranker.provider` / `app.reranker.model`：分别由 `RERANKER_PROVIDER` / `RERANKER_MODEL` 映射（默认 `local` / 按 provider 给默认值）；`app.reranker.connect-timeout-ms`、`read-timeout-ms` 为超时参数
@@ -256,12 +289,13 @@ mvn test
 cd ../frontend
 npm run build
 
-# UI 冒烟测试（需要后端 8080 + 前端 5173 运行中，headless Chrome）
+# UI 冒烟测试（需要后端 8080 + 前端 5173 运行中，headless Chrome；先通过 /login 页面登录管理员，
+# 管理员凭据读取 .env 的 ADMIN_USERNAME / ADMIN_PASSWORD）
 cd ..
 node e2e/smoke.mjs
 ```
 
-检索评测（要求评测知识库只包含数据集对应语料，例如 `esp32_qa.jsonl` 只对应 `esp32_datasheet_cn.pdf`，不要混入其他 PDF）：
+检索评测（要求评测知识库只包含数据集对应语料，例如 `esp32_qa.jsonl` 只对应 `esp32_datasheet_cn.pdf`，不要混入其他 PDF；`/api/v1/retrieval/search` 仅 ADMIN 可调用，脚本会先用 `.env` 中的 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 登录再携带 Bearer token）：
 
 ```powershell
 python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp32_qa.jsonl
@@ -271,8 +305,10 @@ python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp3
 
 ## 已知限制
 
-- 未实现登录鉴权与用户角色，管理端接口默认仅用于本地演示。
-- PDF 原文接口支持单段 HTTP Range 请求（`206 Partial Content` / `Content-Range` / `416`），浏览器内嵌预览可按需分段加载；整本 PDF 仍会完整下载到浏览器用于预览，超大 PDF 的分段渲染未优化；DOCX 暂不支持在线预览，仅支持下载。
+- 鉴权采用无状态 JWT（HS256，默认 30 分钟，`JWT_EXPIRATION` 可配）：`JwtAuthenticationFilter` 不查数据库，**禁用账号、修改角色、重置密码均在下次登录生效**，已签发 token 在过期前仍按原角色有效；无 refresh token 与服务端登出/吊销（`jti` 与 `user.token_version` 已预留，后续可接 Redis 黑名单）；token 存于 `localStorage`（XSS 可读）。开放注册暂无限流/验证码（后续独立切片）。
+- 历史会话 `chat_session.user_id IS NULL` 保留在数据库中，但对所有用户（含 ADMIN）不可见；需要时可用一次性 SQL 归属给管理员。管理端「回答反馈」「检索日志」保留（仅展示治理所需的最小内容），不提供按用户浏览全部会话的入口；ADMIN 在 `/conversations` 下也只能看自己的会话。
+- 文档原文接口需要 `Authorization` 头，前端改为带 token 拉取 Blob 后以 object URL 预览/下载（不再利用浏览器内 Range 分段加载；整本 PDF 仍完整加载到浏览器用于预览）；DOCX 暂不支持在线预览，仅支持下载。
+- 管理端系统设置仍为只读配置视图（不展示 `JWT_SECRET`/`ADMIN_PASSWORD` 等密钥）。
 - 推荐追问在回答完成时同步生成（会纳入 `done.telemetry.total_ms`），生成失败降级为空数组；结果随 assistant 消息落库（`chat_message.suggested_questions`），历史会话也会显示。参考来源只保存/展示回答实际使用的文档（引用核对同样为辅助 LLM 调用、计入 `total_ms`；失败回退排名第一的文档，核对输出为空则不显示来源；检索日志仍记录全部检索候选）。检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
 - 反馈提交后可通过消息接口返回的 `feedback` 字段恢复高亮；不支持取消反馈（可重复提交覆盖为另一值）。
 - Embedding 与 Reranker 默认是本地外部服务（Ollama / tiebreak），也可按上文切到云端 API；演示前请通过 `/api/v1/health` 确认依赖状态。

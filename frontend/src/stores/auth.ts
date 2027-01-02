@@ -1,33 +1,86 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
-export interface AuthUser {
-  id: string
-  username: string
-  displayName?: string
-}
+import * as authApi from '@/api/auth'
+import { clearAuth, readAuth, saveAuth } from '@/utils/authStorage'
+import type { AuthResponse, AuthUser } from '@/types/api'
 
 /**
- * Authentication state placeholder.
- *
- * The backend has no auth endpoints yet (docs/api-contract.md declares none), so
- * this store only defines the shape the layout and router guard will use later.
- * Do not call login/logout from views until the endpoints exist.
+ * Authentication state backed by localStorage ({ token, user, expiresAt }).
+ * The token is sent as `Authorization: Bearer` by request.ts and chatStream.ts;
+ * an expired session is treated as logged out.
  */
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref<string>('')
+  const token = ref('')
   const user = ref<AuthUser | null>(null)
-  const isAuthenticated = ref(false)
+  const expiresAt = ref(0)
 
-  async function login(_username: string, _password: string): Promise<void> {
-    throw new Error('login is not implemented: the backend exposes no auth endpoint yet')
+  const isAuthenticated = computed(() => Boolean(token.value && user.value))
+  const isAdmin = computed(() => isAuthenticated.value && user.value?.role === 'ADMIN')
+
+  /** Restores the persisted session (called once before mounting the app). */
+  function init(): void {
+    const stored = readAuth()
+    if (!stored) {
+      token.value = ''
+      user.value = null
+      expiresAt.value = 0
+      return
+    }
+    token.value = stored.token
+    user.value = stored.user
+    expiresAt.value = stored.expiresAt
+  }
+
+  /** Clears an expired session; returns whether a valid session remains. */
+  function ensureValid(): boolean {
+    if (!token.value || !user.value) {
+      return false
+    }
+    if (expiresAt.value <= Date.now()) {
+      logout()
+      return false
+    }
+    return true
+  }
+
+  function apply(response: AuthResponse): void {
+    const stored = {
+      token: response.token,
+      user: response.user,
+      expiresAt: Date.now() + Math.max(0, response.expiresIn) * 1000,
+    }
+    saveAuth(stored)
+    token.value = stored.token
+    user.value = stored.user
+    expiresAt.value = stored.expiresAt
+  }
+
+  async function login(username: string, password: string): Promise<void> {
+    apply(await authApi.login({ username, password }))
+  }
+
+  async function register(username: string, password: string): Promise<void> {
+    apply(await authApi.register({ username, password }))
   }
 
   function logout(): void {
     token.value = ''
     user.value = null
-    isAuthenticated.value = false
+    expiresAt.value = 0
+    clearAuth()
   }
 
-  return { token, user, isAuthenticated, login, logout }
+  return {
+    token,
+    user,
+    expiresAt,
+    isAuthenticated,
+    isAdmin,
+    init,
+    ensureValid,
+    login,
+    register,
+    logout,
+  }
 })

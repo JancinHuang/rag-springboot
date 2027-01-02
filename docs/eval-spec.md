@@ -37,6 +37,13 @@ The enum strings must be used verbatim in code, API payloads, and result files.
 
 For each query and each mode, call `POST /api/v1/retrieval/search` with the mode and compute:
 
+- **Authentication**: `/api/v1/retrieval/search` requires an ADMIN bearer token. The runner reads
+  `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`, calls `POST /api/v1/auth/login` before creating
+  the run directory, and sends `Authorization: Bearer <token>` on every search call. Login failure
+  or a missing admin password exits with code 2. `GET /api/v1/health` remains public. Tokens and
+  passwords are never written to `config.json`, `results.jsonl` or stdout; `config.json` records
+  only `auth: { "mode": "bearer", "user": "<admin username>" }`.
+
 - **Hit Rate@K**: fraction of queries where at least one ground-truth chunk appears in the top K results.
   Primary K values: 5 and 20 (report both; K = 5 reflects what reaches the LLM).
 - **MRR**: mean over queries of `1 / rank` of the first relevant result (rank starts at 1); `0` if none in top K.

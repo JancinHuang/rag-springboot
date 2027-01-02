@@ -54,13 +54,16 @@ public class ChatMessageRepository {
     }
 
     /**
-     * Returns the feedback column value(s) for a message (empty list = message not found;
-     * a single null element = message exists with no feedback yet).
+     * Returns the feedback column value(s) for a message owned by userId (join chat_session).
+     * Empty list = message not found or belongs to another user (caller maps both to 404);
+     * a single null element = message exists with no feedback yet.
      */
-    public List<String> findFeedbackRows(String messageId) {
+    public List<String> findFeedbackRowsForUser(String messageId, String userId) {
         return mysqlJdbcTemplate.query(
-                "SELECT feedback FROM chat_message WHERE id = ?",
-                (rs, rowNum) -> rs.getString("feedback"), messageId);
+                "SELECT m.feedback FROM chat_message m "
+                        + "JOIN chat_session s ON s.id = m.session_id "
+                        + "WHERE m.id = ? AND s.user_id = ?",
+                (rs, rowNum) -> rs.getString("feedback"), messageId, userId);
     }
 
     /**

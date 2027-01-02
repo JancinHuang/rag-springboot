@@ -41,6 +41,21 @@ app:
   bm25:
     # Local Lucene BM25 index directory (application property, not an env var).
     index-path: ./data/bm25-index
+  auth:
+    jwt:
+      # Base64 secret of at least 32 bytes after decoding (e.g. `openssl rand -base64 48`).
+      # Missing/invalid values fail startup; there is no development default.
+      secret: ${JWT_SECRET:}
+      # Token lifetime in Spring Duration format; default 30 minutes.
+      expiration: ${JWT_EXPIRATION:30m}
+    admin:
+      # Initial ADMIN account created on startup when the username does not exist yet.
+      # Empty password skips bootstrap with a warning; a weak password fails startup.
+      username: ${ADMIN_USERNAME:admin}
+      password: ${ADMIN_PASSWORD:}
+      # Retry DB access on startup (Docker first start) before failing fast.
+      bootstrap-retry-attempts: 3
+      bootstrap-retry-delay-ms: 5000
   rrf:
     # Reciprocal Rank Fusion constant k (application property, not an env var).
     k: 60

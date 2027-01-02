@@ -96,12 +96,18 @@ public class ChatService {
 
     /**
      * Validates synchronously (errors become JSON 400/404 via GlobalExceptionHandler),
-     * then returns an SseEmitter processed on the chat executor.
+     * then returns an SseEmitter processed on the chat executor. userId comes from the
+     * controller's @AuthenticationPrincipal and is passed explicitly: the async worker
+     * never reads SecurityContextHolder (it is not propagated to executor threads).
      */
-    public SseEmitter stream(ChatStreamRequest request) {
+    public SseEmitter stream(ChatStreamRequest request, String userId) {
         long startNanos = System.nanoTime();
         if (request == null) {
             throw new IllegalArgumentException("Request body is required");
+        }
+        String ownerId = userId == null ? "" : userId.trim();
+        if (ownerId.isEmpty()) {
+            throw new IllegalArgumentException("userId is required");
         }
         String kbId = request.getKbId() == null ? "" : request.getKbId().trim();
         if (kbId.isEmpty()) {
@@ -129,7 +135,7 @@ public class ChatService {
             sessionId = UUID.randomUUID().toString();
             newSession = true;
         } else {
-            Optional<String> sessionKbId = chatSessionRepository.findKbIdById(sessionId);
+            Optional<String> sessionKbId = chatSessionRepository.findKbIdByIdAndUserId(sessionId, ownerId);
             if (sessionKbId.isEmpty() || !kbId.equals(sessionKbId.get())) {
                 throw new NotFoundException("Conversation not found: " + sessionId);
             }
@@ -141,6 +147,7 @@ public class ChatService {
         final String finalQuestion = question;
         final RetrievalMode finalMode = mode;
         final boolean finalNewSession = newSession;
+        final String finalUserId = ownerId;
         SseEmitter emitter = new SseEmitter(chatProperties.getSseTimeoutMs());
         emitter.onTimeout(() -> {
             log.warn("Chat SSE timed out: sessionId={}", finalSessionId);
@@ -151,7 +158,7 @@ public class ChatService {
 
         try {
             chatExecutor.execute(() -> runStream(emitter, startNanos, finalSessionId, finalKbId,
-                    finalQuestion, finalMode, finalNewSession));
+                    finalQuestion, finalMode, finalNewSession, finalUserId));
         } catch (TaskRejectedException ex) {
             log.warn("Chat executor rejected request: sessionId={}", finalSessionId);
             sendErrorQuietly(emitter, 503, "Chat executor queue is full");
@@ -161,7 +168,8 @@ public class ChatService {
     }
 
     private void runStream(SseEmitter emitter, long startNanos, String sessionId,
-                           String kbId, String question, RetrievalMode mode, boolean newSession) {
+                           String kbId, String question, RetrievalMode mode, boolean newSession,
+                           String userId) {
         String userMessageId = UUID.randomUUID().toString();
         String assistantMessageId = UUID.randomUUID().toString();
         List<ChatCitation> citations = new ArrayList<>();
@@ -178,7 +186,7 @@ public class ChatService {
                         ? Collections.emptyList()
                         : chatMessageRepository.findRecentMessages(sessionId, chatProperties.getHistoryMessages());
                 if (newSession) {
-                    chatSessionRepository.insert(sessionId, kbId, buildTitle(question));
+                    chatSessionRepository.insert(sessionId, kbId, buildTitle(question), userId);
                 }
                 chatMessageRepository.insert(userMessageId, sessionId, "user", question, mode.name());
                 chatSessionRepository.touch(sessionId);
