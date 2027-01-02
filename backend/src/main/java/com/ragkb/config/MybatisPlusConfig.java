@@ -42,8 +42,10 @@ import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
  * in DataSourceConfig) remain unchanged; MyBatis-Spring joins the active Spring transaction.
  */
 @Configuration
+// Only sqlSessionTemplateRef is specified: MyBatis-Spring warns when both factory and template
+// refs are given ("Cannot use both: sqlSessionTemplate and sqlSessionFactory together"), and the
+// template already wraps mysqlSqlSessionFactory.
 @MapperScan(basePackages = "com.ragkb.mapper",
-        sqlSessionFactoryRef = "mysqlSqlSessionFactory",
         sqlSessionTemplateRef = "mysqlSqlSessionTemplate")
 public class MybatisPlusConfig {
 
