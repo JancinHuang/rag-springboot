@@ -1,77 +1,78 @@
 package com.ragkb.repository;
 
-import java.sql.Timestamp;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ragkb.dto.AuditLogResponse;
 import com.ragkb.dto.PageResponse;
+import com.ragkb.entity.AuditLogEntity;
+import com.ragkb.mapper.AuditLogMapper;
 
 /**
  * MySQL rag_meta access for audit_log (business mutation audit trail).
+ *
+ * Migrated to MyBatis-Plus: insert and the filtered paginated query use BaseMapper +
+ * LambdaQueryWrapper + Page (count SQL and LIMIT are produced by PaginationInnerInterceptor,
+ * DbType.MYSQL). JSON snapshots stay raw strings in the entity and are parsed here.
  */
 @Repository
 public class AuditLogRepository {
 
-    private final JdbcTemplate mysqlJdbcTemplate;
+    private final AuditLogMapper auditLogMapper;
     private final ObjectMapper objectMapper;
 
-    public AuditLogRepository(@Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate,
-                              ObjectMapper objectMapper) {
-        this.mysqlJdbcTemplate = mysqlJdbcTemplate;
+    public AuditLogRepository(AuditLogMapper auditLogMapper, ObjectMapper objectMapper) {
+        this.auditLogMapper = auditLogMapper;
         this.objectMapper = objectMapper;
     }
 
     public void insert(String bizType, String bizId, String bizName, String operation,
                        String operator, String beforeJson, String afterJson) {
-        mysqlJdbcTemplate.update(
-                "INSERT INTO audit_log (biz_type, biz_id, biz_name, operation, operator, before_json, after_json) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                bizType, bizId, bizName, operation, operator, beforeJson, afterJson);
+        AuditLogEntity entity = new AuditLogEntity();
+        entity.setBizType(bizType);
+        entity.setBizId(bizId);
+        entity.setBizName(bizName);
+        entity.setOperation(operation);
+        entity.setOperator(operator);
+        entity.setBeforeJson(beforeJson);
+        entity.setAfterJson(afterJson);
+        auditLogMapper.insert(entity);
     }
 
     public PageResponse<AuditLogResponse> findPage(int page, int size, String bizType, String operation) {
-        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
-        List<Object> params = new ArrayList<>();
+        LambdaQueryWrapper<AuditLogEntity> wrapper = new LambdaQueryWrapper<>();
         if (bizType != null) {
-            where.append(" AND biz_type = ?");
-            params.add(bizType);
+            wrapper.eq(AuditLogEntity::getBizType, bizType);
         }
         if (operation != null) {
-            where.append(" AND operation = ?");
-            params.add(operation);
+            wrapper.eq(AuditLogEntity::getOperation, operation);
         }
-        Long count = mysqlJdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM audit_log" + where, Long.class, params.toArray());
-        long total = count == null ? 0 : count;
+        wrapper.orderByDesc(AuditLogEntity::getCreatedAt).orderByDesc(AuditLogEntity::getId);
 
-        List<Object> pageParams = new ArrayList<>(params);
-        pageParams.add(size);
-        pageParams.add((page - 1) * size);
-        List<AuditLogResponse> items = mysqlJdbcTemplate.query(
-                "SELECT id, biz_type, biz_id, biz_name, operation, operator, before_json, after_json, created_at "
-                        + "FROM audit_log" + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
-                (rs, rowNum) -> {
-                    AuditLogResponse row = new AuditLogResponse();
-                    row.setId(rs.getLong("id"));
-                    row.setBizType(rs.getString("biz_type"));
-                    row.setBizId(rs.getString("biz_id"));
-                    row.setBizName(rs.getString("biz_name"));
-                    row.setOperation(rs.getString("operation"));
-                    row.setOperator(rs.getString("operator"));
-                    row.setBefore(parseJson(rs.getString("before_json")));
-                    row.setAfter(parseJson(rs.getString("after_json")));
-                    Timestamp created = rs.getTimestamp("created_at");
-                    row.setCreatedAt(created == null ? null : created.toLocalDateTime());
-                    return row;
-                },
-                pageParams.toArray());
-        return new PageResponse<>(page, size, total, items);
+        Page<AuditLogEntity> result = auditLogMapper.selectPage(new Page<>(page, size), wrapper);
+        List<AuditLogResponse> items = result.getRecords().stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+        return new PageResponse<>(page, size, result.getTotal(), items);
+    }
+
+    private AuditLogResponse toResponse(AuditLogEntity entity) {
+        AuditLogResponse row = new AuditLogResponse();
+        row.setId(entity.getId());
+        row.setBizType(entity.getBizType());
+        row.setBizId(entity.getBizId());
+        row.setBizName(entity.getBizName());
+        row.setOperation(entity.getOperation());
+        row.setOperator(entity.getOperator());
+        row.setBefore(parseJson(entity.getBeforeJson()));
+        row.setAfter(parseJson(entity.getAfterJson()));
+        row.setCreatedAt(entity.getCreatedAt());
+        return row;
     }
 
     private Object parseJson(String json) {
