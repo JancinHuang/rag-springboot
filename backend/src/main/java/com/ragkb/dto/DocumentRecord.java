@@ -2,11 +2,19 @@ package com.ragkb.dto;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
 /**
  * Internal document row including storage_path (not exposed in API responses).
+ * Also the MyBatis-Plus entity for the MySQL document table; ids are UUIDs assigned by the
+ * application (IdType.INPUT).
  */
+@TableName("document")
 public class DocumentRecord {
 
+    @TableId(value = "id", type = IdType.INPUT)
     private String id;
     private String kbId;
     private String filename;
