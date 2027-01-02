@@ -418,3 +418,56 @@ Idempotency and cleanup rules:
 - Schema: `docs/migrations/005_add_user_and_session_owner.sql` adds the `user` table and
   `chat_session.user_id` (+ index + FK `ON DELETE SET NULL`); fresh installs use
   `docs/db-schema.sql` / `docs/db-schema-mysql.sql`.
+
+## 8. Data access layer (MyBatis-Plus incremental migration)
+
+The MySQL metadata store (`rag_meta`) uses MyBatis-Plus 3.5.7
+(`mybatis-plus-spring-boot3-starter`) for single-table repositories, introduced incrementally
+on top of the existing JdbcTemplate layer. `DataSourceConfig` (two DataSources, two
+JdbcTemplate beans and their transaction managers) is unchanged; no MyBatis XML mapper files are
+used (annotations/Wrapper only) and no new environment variables were added.
+
+- **Configuration** (`MybatisPlusConfig`): exactly one `SqlSessionFactory`
+  (`mysqlSqlSessionFactory`) and one `SqlSessionTemplate` (`mysqlSqlSessionTemplate`), both
+  bound to `mysqlDataSource`; `@MapperScan(basePackages = "com.ragkb.mapper",
+  sqlSessionTemplateRef = "mysqlSqlSessionTemplate")`. A `MybatisPlusInterceptor` carrying
+  `PaginationInnerInterceptor(DbType.MYSQL)` is attached to this factory only. The
+  `MybatisPlusAutoConfiguration` backs off because the factory/template beans are defined
+  explicitly; a startup self-check logs the factory/template bean names and confirms the
+  factory uses `mysqlDataSource`.
+- **Migrated repositories** (public method signatures and API behavior unchanged):
+  `UserRepository` (`UserMapper`), `AuditLogRepository` (`AuditLogMapper`),
+  `DocumentRepository` (`DocumentMapper`), `KnowledgeBaseRepository` (`KnowledgeBaseMapper`),
+  `SampleQuestionRepository` (`SampleQuestionMapper`), `ChatSessionRepository`
+  (`ChatSessionMapper`) and `ChatMessageRepository` (`ChatMessageMapper` +
+  `MessageCitationMapper`).
+- **BaseMapper/Wrapper usage**: simple CRUD (`selectById`, `insert`, `deleteById`),
+  count/exists and filtered single-table pagination use `BaseMapper` +
+  `LambdaQueryWrapper`/`LambdaUpdateWrapper`; `AuditLogRepository.findPage` uses `Page` +
+  `selectPage` with the pagination interceptor. `IdType.INPUT` is used for UUID ids and
+  `IdType.AUTO` for `audit_log.id` / `message_citation.id`.
+- **Hand-written SQL kept as annotations** (`@Select`/`@Update` on the mappers) wherever the
+  exact SQL semantics matter: conditional status-machine UPDATEs in `DocumentMapper`
+  (`WHERE id = ? AND status = ?`, `error_message = NULL`), `ChatSessionMapper.touch`
+  (`updated_at = CURRENT_TIMESTAMP(3)`), `UserMapper.selectEnabledAdminIdsForUpdate`
+  (`FOR UPDATE`), JOIN/aggregate reads (`KnowledgeBaseMapper` document_count subquery,
+  `SampleQuestionMapper` kb_name JOIN), ordered `LIMIT/OFFSET` page queries
+  (`DocumentMapper.selectByKbIdPage`, `ChatSessionMapper.selectByUserIdPage`),
+  `ChatMessageMapper.selectRecentMessages` (latest N then oldest-first) and
+  `selectFeedbackRowsForUser` (selects `m.id` plus `m.feedback` so a NULL feedback still
+  produces a row).
+- **Null-writing updates**: `LambdaUpdateWrapper.set(...)` is used where a column must be
+  explicitly written to NULL/empty (`KnowledgeBaseRepository.update` description,
+  `DocumentRepository` status transitions via `@Update`), because `updateById` skips null
+  fields under the default NOT_NULL strategy. `UserRepository.findPage` keeps LIKE wildcard
+  escaping and appends `LIMIT ... OFFSET ...` via `last(...)` with validated ints.
+- **Not migrated (remain JdbcTemplate)**: `PgChunkRepository` / `PgChunkDeletionRepository`
+  (PostgreSQL + pgvector `<=>` search and chunk deletion), `DashboardRepository`
+  (multi-table JOIN/aggregates/P95), `RetrievalLogRepository` (complex filtering + generated
+  keys + batch items) and `FeedbackRepository` (JOIN + correlated subquery). There is no
+  PostgreSQL `SqlSessionFactory`. If PostgreSQL mappers are added later, create a separate
+  `SqlSessionFactory` for `postgresDataSource` with its own `MybatisPlusInterceptor`
+  (`DbType.POSTGRE_SQL`) and a distinct mapper package / `@MapperScan`; the pagination plugin
+  is attached per `SqlSessionFactory` and must not be shared across data sources.
+- **`user` table name**: `UserRecord` is annotated ``@TableName("`user`")`` because USER is a
+  MySQL built-in function name; generated SQL uses backticks.
