@@ -62,12 +62,14 @@ public class RrfFuser {
         if (results == null) {
             return;
         }
-        for (int i = 0; i < results.size(); i++) {
-            RetrievalCandidate candidate = results.get(i);
+        // rank counts only non-null candidates (1-based), so a null entry is skipped without
+        // consuming a rank position or shifting the ranks of later candidates.
+        int rank = 0;
+        for (RetrievalCandidate candidate : results) {
             if (candidate == null) {
                 continue;
             }
-            int rank = i + 1;
+            rank++;
             double contribution = 1.0 / (k + rank);
             FusionKey key = new FusionKey(candidate.getParentId(), candidate.getChunkIndex());
             FusedEntry entry = byKey.get(key);

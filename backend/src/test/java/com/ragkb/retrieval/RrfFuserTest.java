@@ -203,9 +203,9 @@ class RrfFuserTest {
     }
 
     @Test
-    void nullCandidateElementsAreSkippedButKeepRankPosition() {
-        // TODO: null candidates currently occupy a rank slot (rank = list index + 1), so the next
-        // candidate's rank jumps from 1 to 3. Pinned as current behavior; fixing it is a separate decision.
+    void nullCandidateElementsAreSkippedWithoutConsumingRank() {
+        // Null entries are skipped and do not consume a rank position: p3 is the second valid
+        // candidate, so its rank is 2 (score 1/(60+2)) and no rank number is skipped.
         List<RetrievalCandidate> vector = Arrays.asList(
                 candidate("v1", "p1", 0, "d", "c", "c", 1.0, "VECTOR"),
                 null,
@@ -217,6 +217,17 @@ class RrfFuserTest {
         assertEquals("p1", fused.get(0).getParentId());
         assertEquals(1.0 / 61, fused.get(0).getScore(), 1e-12);
         assertEquals("p3", fused.get(1).getParentId());
-        assertEquals(1.0 / 63, fused.get(1).getScore(), 1e-12);
+        assertEquals(1.0 / 62, fused.get(1).getScore(), 1e-12);
+
+        // A leading null likewise does not consume rank 1.
+        List<RetrievalCandidate> leadingNull = Arrays.asList(
+                null,
+                candidate("v1", "p1", 0, "d", "c", "c", 1.0, "VECTOR"),
+                null,
+                candidate("v2", "p2", 0, "d", "c", "c", 1.0, "VECTOR"));
+        List<RetrievalCandidate> fusedLeadingNull = fuser(60).fuse(leadingNull, null, 10);
+        assertEquals(2, fusedLeadingNull.size());
+        assertEquals(1.0 / 61, fusedLeadingNull.get(0).getScore(), 1e-12);
+        assertEquals(1.0 / 62, fusedLeadingNull.get(1).getScore(), 1e-12);
     }
 }
