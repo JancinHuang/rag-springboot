@@ -1,6 +1,5 @@
 package com.ragkb.repository;
 
-import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -8,18 +7,31 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ragkb.chat.LlmMessage;
 import com.ragkb.dto.ChatCitation;
 import com.ragkb.dto.MessageResponse;
+import com.ragkb.entity.ChatMessageEntity;
+import com.ragkb.entity.MessageCitationEntity;
+import com.ragkb.mapper.ChatMessageMapper;
+import com.ragkb.mapper.ChatSessionMapper;
+import com.ragkb.mapper.MessageCitationMapper;
 
 /**
  * MySQL rag_meta access for chat_message and message_citation.
+ *
+ * Migrated to MyBatis-Plus: inserts, feedback update, ordered message list and citation lookup
+ * use BaseMapper + LambdaQueryWrapper; the feedback ownership JOIN and the recent-history
+ * subquery stay as annotated SQL on ChatMessageMapper. The assistant-turn transaction still
+ * uses the existing mysqlTransactionTemplate (MyBatis-Spring joins the Spring transaction),
+ * inserting citations one by one via MessageCitationMapper and touching chat_session.updated_at
+ * through ChatSessionMapper.touch.
  */
 @Repository
 public class ChatMessageRepository {
@@ -28,20 +40,30 @@ public class ChatMessageRepository {
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {
     };
 
-    private final JdbcTemplate mysqlJdbcTemplate;
+    private final ChatMessageMapper chatMessageMapper;
+    private final MessageCitationMapper messageCitationMapper;
+    private final ChatSessionMapper chatSessionMapper;
     private final TransactionTemplate mysqlTransactionTemplate;
 
     public ChatMessageRepository(
-            @Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate,
+            ChatMessageMapper chatMessageMapper,
+            MessageCitationMapper messageCitationMapper,
+            ChatSessionMapper chatSessionMapper,
             @Qualifier("mysqlTransactionTemplate") TransactionTemplate mysqlTransactionTemplate) {
-        this.mysqlJdbcTemplate = mysqlJdbcTemplate;
+        this.chatMessageMapper = chatMessageMapper;
+        this.messageCitationMapper = messageCitationMapper;
+        this.chatSessionMapper = chatSessionMapper;
         this.mysqlTransactionTemplate = mysqlTransactionTemplate;
     }
 
     public int insert(String id, String sessionId, String role, String content, String mode) {
-        return mysqlJdbcTemplate.update(
-                "INSERT INTO chat_message (id, session_id, role, content, mode) VALUES (?, ?, ?, ?, ?)",
-                id, sessionId, role, content == null ? "" : content, mode);
+        ChatMessageEntity entity = new ChatMessageEntity();
+        entity.setId(id);
+        entity.setSessionId(sessionId);
+        entity.setRole(role);
+        entity.setContent(content == null ? "" : content);
+        entity.setMode(mode);
+        return chatMessageMapper.insert(entity);
     }
 
     /**
@@ -49,8 +71,9 @@ public class ChatMessageRepository {
      * Returns the number of matched rows (MySQL reports matched rows by default).
      */
     public int updateFeedback(String messageId, String feedback) {
-        return mysqlJdbcTemplate.update(
-                "UPDATE chat_message SET feedback = ? WHERE id = ?", feedback, messageId);
+        return chatMessageMapper.update(null, new LambdaUpdateWrapper<ChatMessageEntity>()
+                .set(ChatMessageEntity::getFeedback, feedback)
+                .eq(ChatMessageEntity::getId, messageId));
     }
 
     /**
@@ -59,11 +82,11 @@ public class ChatMessageRepository {
      * a single null element = message exists with no feedback yet.
      */
     public List<String> findFeedbackRowsForUser(String messageId, String userId) {
-        return mysqlJdbcTemplate.query(
-                "SELECT m.feedback FROM chat_message m "
-                        + "JOIN chat_session s ON s.id = m.session_id "
-                        + "WHERE m.id = ? AND s.user_id = ?",
-                (rs, rowNum) -> rs.getString("feedback"), messageId, userId);
+        List<ChatMessageEntity> rows = chatMessageMapper.selectFeedbackRowsForUser(messageId, userId);
+        if (rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Collections.singletonList(rows.get(0).getFeedback());
     }
 
     /**
@@ -74,31 +97,29 @@ public class ChatMessageRepository {
                                              String mode, List<ChatCitation> citations,
                                              String suggestedQuestionsJson) {
         mysqlTransactionTemplate.executeWithoutResult(status -> {
-            mysqlJdbcTemplate.update(
-                    "INSERT INTO chat_message (id, session_id, role, content, mode, suggested_questions) "
-                            + "VALUES (?, ?, 'assistant', ?, ?, ?)",
-                    id, sessionId, content == null ? "" : content, mode,
-                    suggestedQuestionsJson == null || suggestedQuestionsJson.isBlank()
-                            ? null : suggestedQuestionsJson);
+            ChatMessageEntity assistant = new ChatMessageEntity();
+            assistant.setId(id);
+            assistant.setSessionId(sessionId);
+            assistant.setRole("assistant");
+            assistant.setContent(content == null ? "" : content);
+            assistant.setMode(mode);
+            assistant.setSuggestedQuestions(suggestedQuestionsJson == null || suggestedQuestionsJson.isBlank()
+                    ? null : suggestedQuestionsJson);
+            chatMessageMapper.insert(assistant);
+
             if (citations != null && !citations.isEmpty()) {
-                List<Object[]> rows = new ArrayList<>(citations.size());
                 for (ChatCitation citation : citations) {
-                    rows.add(new Object[]{
-                            id,
-                            citation.getParentId(),
-                            citation.getChunkIndex(),
-                            citation.getDocId(),
-                            citation.getRank(),
-                            citation.getScore()
-                    });
+                    MessageCitationEntity row = new MessageCitationEntity();
+                    row.setMessageId(id);
+                    row.setParentId(citation.getParentId());
+                    row.setChunkIndex(citation.getChunkIndex());
+                    row.setDocId(citation.getDocId());
+                    row.setRankNo(citation.getRank());
+                    row.setScore(citation.getScore());
+                    messageCitationMapper.insert(row);
                 }
-                mysqlJdbcTemplate.batchUpdate(
-                        "INSERT INTO message_citation (message_id, parent_id, chunk_index, doc_id, rank_no, score) "
-                                + "VALUES (?, ?, ?, ?, ?, ?)",
-                        rows);
             }
-            mysqlJdbcTemplate.update(
-                    "UPDATE chat_session SET updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?", sessionId);
+            chatSessionMapper.touch(sessionId);
         });
     }
 
@@ -109,35 +130,33 @@ public class ChatMessageRepository {
         if (limit <= 0) {
             return Collections.emptyList();
         }
-        List<LlmMessage> messages = mysqlJdbcTemplate.query(
-                "SELECT role, content FROM ("
-                        + "SELECT role, content, created_at, id FROM chat_message "
-                        + "WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
-                        + ") t ORDER BY created_at ASC, id ASC",
-                (rs, rowNum) -> new LlmMessage(rs.getString("role"),
-                        rs.getString("content") == null ? "" : rs.getString("content")),
-                sessionId, limit);
+        List<ChatMessageEntity> rows = chatMessageMapper.selectRecentMessages(sessionId, limit);
+        List<LlmMessage> messages = new ArrayList<>(rows.size());
+        for (ChatMessageEntity row : rows) {
+            messages.add(new LlmMessage(row.getRole(), row.getContent() == null ? "" : row.getContent()));
+        }
         return messages;
     }
 
     public List<MessageResponse> findMessagesBySessionId(String sessionId) {
-        return mysqlJdbcTemplate.query(
-                "SELECT id, session_id, role, content, mode, feedback, suggested_questions, created_at "
-                        + "FROM chat_message WHERE session_id = ? ORDER BY created_at ASC, id ASC",
-                (rs, rowNum) -> {
-                    MessageResponse row = new MessageResponse();
-                    row.setId(rs.getString("id"));
-                    row.setSessionId(rs.getString("session_id"));
-                    row.setRole(rs.getString("role"));
-                    row.setContent(rs.getString("content"));
-                    row.setMode(rs.getString("mode"));
-                    row.setFeedback(rs.getString("feedback"));
-                    row.setSuggestedQuestions(parseStringList(rs.getString("suggested_questions")));
-                    Timestamp created = rs.getTimestamp("created_at");
-                    row.setCreatedAt(created == null ? null : created.toLocalDateTime());
-                    return row;
-                },
-                sessionId);
+        List<ChatMessageEntity> rows = chatMessageMapper.selectList(new LambdaQueryWrapper<ChatMessageEntity>()
+                .eq(ChatMessageEntity::getSessionId, sessionId)
+                .orderByAsc(ChatMessageEntity::getCreatedAt)
+                .orderByAsc(ChatMessageEntity::getId));
+        List<MessageResponse> messages = new ArrayList<>(rows.size());
+        for (ChatMessageEntity entity : rows) {
+            MessageResponse row = new MessageResponse();
+            row.setId(entity.getId());
+            row.setSessionId(entity.getSessionId());
+            row.setRole(entity.getRole());
+            row.setContent(entity.getContent());
+            row.setMode(entity.getMode());
+            row.setFeedback(entity.getFeedback());
+            row.setSuggestedQuestions(parseStringList(entity.getSuggestedQuestions()));
+            row.setCreatedAt(entity.getCreatedAt());
+            messages.add(row);
+        }
+        return messages;
     }
 
     private List<String> parseStringList(String json) {
@@ -156,21 +175,22 @@ public class ChatMessageRepository {
         if (messageIds == null || messageIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        String placeholders = String.join(", ", Collections.nCopies(messageIds.size(), "?"));
-        String sql = "SELECT message_id, parent_id, chunk_index, doc_id, rank_no, score "
-                + "FROM message_citation WHERE message_id IN (" + placeholders + ") "
-                + "ORDER BY message_id ASC, rank_no ASC, id ASC";
+        List<MessageCitationEntity> rows = messageCitationMapper.selectList(
+                new LambdaQueryWrapper<MessageCitationEntity>()
+                        .in(MessageCitationEntity::getMessageId, messageIds)
+                        .orderByAsc(MessageCitationEntity::getMessageId)
+                        .orderByAsc(MessageCitationEntity::getRankNo)
+                        .orderByAsc(MessageCitationEntity::getId));
         Map<String, List<ChatCitation>> result = new LinkedHashMap<>();
-        mysqlJdbcTemplate.query(sql, rs -> {
-            String messageId = rs.getString("message_id");
-            result.computeIfAbsent(messageId, key -> new ArrayList<>())
+        for (MessageCitationEntity row : rows) {
+            result.computeIfAbsent(row.getMessageId(), key -> new ArrayList<>())
                     .add(new ChatCitation(
-                            rs.getString("parent_id"),
-                            rs.getInt("chunk_index"),
-                            rs.getString("doc_id"),
-                            rs.getInt("rank_no"),
-                            rs.getDouble("score")));
-        }, messageIds.toArray());
+                            row.getParentId(),
+                            row.getChunkIndex(),
+                            row.getDocId(),
+                            row.getRankNo(),
+                            row.getScore()));
+        }
         return result;
     }
 }
