@@ -16,6 +16,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+import jakarta.servlet.DispatcherType;
+
 /**
  * Stateless JWT security configuration (Spring Security 6.x SecurityFilterChain bean).
  *
@@ -43,6 +45,11 @@ public class SecurityConfig {
                 // No CORS configuration on purpose: the browser calls /api through the
                 // same-origin Vite/nginx proxy (frontend/vite.config.ts, frontend/nginx.conf).
                 .authorizeHttpRequests(auth -> auth
+                        // The initial REQUEST dispatch is authorized by the rules below. ASYNC/ERROR
+                        // dispatches are internal container dispatches (e.g. SseEmitter completion)
+                        // whose threads carry no SecurityContext; permit them so SSE streams finish
+                        // cleanly instead of failing with AccessDeniedException after commit.
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
                         .requestMatchers("/error").permitAll()

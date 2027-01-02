@@ -258,6 +258,56 @@ for (const testCase of CASES) {
   }
 }
 
+// --- chat send regression: SSE must stream without redirecting to /login ---
+// Guards against native fetch in chatStream.ts missing the Authorization header (401 -> /login).
+const CHAT_TEST_QUESTION = 'e2e 冒烟测试：ESP32 芯片采用什么制造工艺？'
+await send('Page.navigate', { url: `${BASE}/chat` })
+await sleep(4500)
+const chatTyped = await evalJs(`(() => {
+  const root = document.querySelector('.chat-composer__input');
+  const el = root && (root.matches('textarea') ? root : root.querySelector('textarea'));
+  if (!el) return false;
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+  setter.call(el, ${JSON.stringify(CHAT_TEST_QUESTION)});
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+})()`)
+await sleep(500)
+const chatClicked = chatTyped
+  ? await evalJs(`(() => {
+      const btn = document.querySelector('.chat-composer__send');
+      if (!btn || btn.disabled) return false;
+      btn.click();
+      return true;
+    })()`)
+  : false
+let chatOk = false
+let chatRedirected = false
+for (let i = 0; i < 90; i += 1) {
+  await sleep(1000)
+  const state = await evalJs(`(() => ({
+    path: location.pathname,
+    token: !!localStorage.getItem('rag-auth-token'),
+    assistant: Array.from(document.querySelectorAll('.chat-msg-row--assistant .chat-msg__content')).some((el) => (el.innerText || '').trim().length > 0),
+    streaming: !!document.querySelector('.chat-composer__stop'),
+  }))()`)
+  if (state && state.path.startsWith('/login')) {
+    chatRedirected = true
+    break
+  }
+  if (state && state.path.startsWith('/chat') && state.token && state.assistant && !state.streaming) {
+    chatOk = true
+    break
+  }
+}
+const chatPath = await evalJs('location.pathname')
+if (chatOk && !chatRedirected && chatPath && chatPath.startsWith('/chat')) {
+  console.log(`PASS chat send streams reply without login redirect (${chatPath})`)
+} else {
+  failures += 1
+  console.log(`FAIL chat send streams reply without login redirect (path=${chatPath}, clicked=${chatClicked}, redirected=${chatRedirected})`)
+}
+
 if (exceptions.length > 0) {
   failures += 1
   console.log('FAIL runtime exceptions:', JSON.stringify(exceptions))

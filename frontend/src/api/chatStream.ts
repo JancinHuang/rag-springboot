@@ -1,4 +1,4 @@
-import { clearAuth } from '@/utils/authStorage'
+import { clearAuth, getToken } from '@/utils/authStorage'
 import { ApiError } from './request'
 
 import type { ChatCitation, RetrievalMode, RetrievalTelemetry } from '@/types/api'
@@ -91,12 +91,19 @@ export async function chatStream(
   options: ChatStreamOptions = {},
 ): Promise<void> {
   const baseUrl = import.meta.env.VITE_API_BASE_URL ?? ''
+  // Native fetch bypasses request.ts's Axios interceptor, so the Bearer token must be
+  // attached here explicitly (otherwise the backend answers 401 and we bounce to /login).
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=UTF-8',
+    Accept: 'text/event-stream',
+  }
+  const token = getToken()
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
   const response = await fetch(`${baseUrl}/api/v1/chat/stream`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json; charset=UTF-8',
-      Accept: 'text/event-stream',
-    },
+    headers,
     body: JSON.stringify(request),
     signal: options.signal,
   })

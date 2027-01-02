@@ -297,3 +297,94 @@ Idempotency and cleanup rules:
 - `scripts/start-demo.ps1` reads only the provider switches from `.env`: it skips starting Ollama
   when `EMBEDDING_PROVIDER=openai` and skips starting the local tiebreak reranker when
   `RERANKER_PROVIDER` is not `local`.
+
+## 7. Authentication, authorization and data governance (slice 1)
+
+### 7.1 JWT design and boundaries
+
+- **Token**: HS256-signed JWT issued by `POST /api/v1/auth/login` and `POST /api/v1/auth/register`
+  (register-as-login). Claims: `sub` (user id, UUID), `username`, `role` (`USER` | `ADMIN`),
+  `jti` (UUID), `iat`, `exp`. Default lifetime **30 minutes** (`JWT_EXPIRATION`, Spring Duration
+  format). `JWT_SECRET` is a base64 value of at least 32 bytes after decoding (e.g.
+  `openssl rand -base64 48`); missing or invalid values fail application startup (no development
+  default).
+- **Verification**: `JwtAuthenticationFilter` (`OncePerRequestFilter`, not a Spring bean) verifies
+  the signature/expiry, requires `jti`/`username`/`role`, and puts an `AuthenticatedUser` principal
+  with `ROLE_USER` or `ROLE_ADMIN` into the `SecurityContext`. It performs **no database lookup per
+  request**.
+- **Disable / role change / password reset boundary**: `enabled` is checked at login only, and
+  `JwtAuthenticationFilter` does not re-read the user row. Therefore disabling an account, changing
+  its role, or resetting its password takes effect on the **next login**; an already-issued token
+  remains valid until its `exp` (up to the configured lifetime). `user.token_version` is reserved
+  for a future "invalidate all tokens" mechanism but is not written to tokens or checked in slice 1;
+  `jti` is issued so a future Redis deny-list can revoke individual tokens. There is no refresh
+  token and no server-side logout (logout only clears the browser copy; tokens live in
+  `localStorage`, so XSS can read them).
+- **Public routes**: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/health`
+  (health stays public for eval scripts and Docker healthchecks; its top-level `status` remains
+  database-only), `/error`. Everything else requires authentication; the role matrix lives in
+  `docs/api-contract.md`.
+- **Error shape**: security errors keep the project envelope `{code, message, data}`; 401 carries
+  `WWW-Authenticate: Bearer` (or `Bearer error="invalid_token"` when a token was sent and rejected);
+  login failures return 401 without `WWW-Authenticate`; a disabled account with a correct password
+  returns 403. Unknown username and wrong password return the same 401 message (one BCrypt
+  comparison runs on both paths).
+- **Security configuration**: `SecurityConfig` uses a `SecurityFilterChain` bean (Spring Security
+  6.x), disables CSRF (stateless JWT, no cookies or server sessions), disables httpBasic/formLogin/
+  logout, and sets `SessionCreationPolicy.STATELESS`. `DispatcherType.ASYNC` and
+  `DispatcherType.ERROR` dispatches are permitted so SSE completion (`SseEmitter`) and error
+  dispatches do not fail with `AccessDeniedException` after the response is committed (those
+  internal container dispatches carry no SecurityContext on their thread); the initial `REQUEST`
+  dispatch is still authorized by the rules above. No CORS configuration is added: the browser
+  reaches `/api` through the same-origin Vite/nginx proxy.
+- **Initial admin**: `AdminBootstrapRunner` reads `ADMIN_USERNAME` / `ADMIN_PASSWORD` at startup and
+  creates an ADMIN account only when the username does not exist yet (BCrypt-hashed; existing
+  accounts are never overwritten). Empty `ADMIN_PASSWORD` skips bootstrap with a warning; an invalid
+  username or weak password fails startup; database errors are retried
+  (`app.auth.admin.bootstrap-retry-attempts` default 3, `bootstrap-retry-delay-ms` default 5000)
+  and then fail startup so Docker restarts the container once MySQL is ready (compose also waits
+  for the mysql healthcheck).
+- **Open registration**: `POST /api/v1/auth/register` is public and has no rate limit or captcha in
+  slice 1; login/registration rate limiting is a separate future slice.
+
+### 7.2 Conversation ownership and data governance
+
+- `chat_session.user_id` is nullable for legacy rows. Every `/api/v1/conversations` endpoint and
+  message feedback is scoped by `user_id = current user`; another user's session/message returns
+  404. ADMIN has no bypass and can only see its own conversations.
+- Legacy sessions with `user_id IS NULL` stay in the database but are invisible to every user
+  (including ADMIN); they are not claimed automatically. A one-off SQL update is required if they
+  should be assigned to an admin.
+- Data governance boundary: the admin console keeps the existing governance features
+  (`GET /api/v1/feedback` for feedback review and `GET /api/v1/retrieval-logs` for retrieval
+  troubleshooting) and shows only the minimal content needed for governance; there is no endpoint
+  or UI to browse all conversations by user. `GET /api/v1/dashboard/overview` returns aggregate
+  numbers only (including `usersTotal`, `activeUsers7d`, `roleDistribution`, `newUsersTrend`);
+  `recentConversations` was removed so no conversation titles/ids are exposed.
+
+### 7.3 Async execution and SecurityContext
+
+- `SecurityContextHolder` is **not** propagated to executor threads. All `@Async`/executor paths
+  must receive the identity as a method argument instead of reading `SecurityContextHolder`:
+  `ChatController` reads `@AuthenticationPrincipal AuthenticatedUser` and calls
+  `ChatService.stream(request, userId)`; the async `runStream` worker uses only that parameter.
+- Audit logging in async/background paths must call `AuditLogService.recordAs(operator, ...)` with
+  an explicit operator; the convenience `record(...)` reads the current username from the
+  SecurityContext and falls back to `system` when unauthenticated.
+- **Executor convention**: new asynchronous tasks must use their own dedicated thread pool and must
+  not share `chatExecutor` (or `ingestExecutor`). High-concurrency changes (virtual threads,
+  WebFlux) are a separate slice and are not mixed into the auth work.
+
+### 7.4 User management and audit
+
+- Admin user endpoints: list/create/update role+enabled/reset password (no hard delete; use
+  `enabled=false`). Protection rules: an admin cannot disable their own account, and the last
+  enabled ADMIN cannot be disabled or demoted (409; checked and updated in one MySQL transaction
+  with the enabled-admin rows locked via `SELECT ... FOR UPDATE`).
+- Every user-management write records an audit entry with `biz_type=USER`:
+  create -> `CREATE`, role/enabled update -> `UPDATE`, password reset -> `UPDATE` with
+  `passwordReset: true`. Snapshots contain only `id`, `username`, `role`, `enabled` and never
+  passwords, password hashes or tokens. Audit `operator` is the authenticated username.
+- Schema: `docs/migrations/005_add_user_and_session_owner.sql` adds the `user` table and
+  `chat_session.user_id` (+ index + FK `ON DELETE SET NULL`); fresh installs use
+  `docs/db-schema.sql` / `docs/db-schema-mysql.sql`.
