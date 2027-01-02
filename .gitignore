@@ -22,3 +22,6 @@ rag_meta_backup_*.sql
 # Node
 node_modules/
 dist/
+
+# Local Claude Code files (skills copies, local settings)
+.claude/
