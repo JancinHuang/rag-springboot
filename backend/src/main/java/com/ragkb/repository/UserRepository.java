@@ -1,85 +1,84 @@
 package com.ragkb.repository;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ragkb.dto.UserRecord;
+import com.ragkb.mapper.UserMapper;
 
 /**
  * MySQL rag_meta access for the `user` table (backticked in SQL: USER is a MySQL built-in).
  * Passwords are stored only as BCrypt hashes; token_version is reserved for future token
  * invalidation and is not updated/checked in slice 1.
+ *
+ * Migrated to MyBatis-Plus: simple CRUD/count/exists/filtered page use BaseMapper +
+ * LambdaQueryWrapper; the FOR UPDATE locking read stays as annotated SQL on UserMapper.
  */
 @Repository
 public class UserRepository {
 
-    private static final String SELECT_COLUMNS =
-            "SELECT id, username, password_hash, role, enabled, token_version, created_at FROM `user`";
+    private final UserMapper userMapper;
 
-    private final JdbcTemplate mysqlJdbcTemplate;
-
-    public UserRepository(@Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate) {
-        this.mysqlJdbcTemplate = mysqlJdbcTemplate;
+    public UserRepository(UserMapper userMapper) {
+        this.userMapper = userMapper;
     }
 
     public Optional<UserRecord> findById(String id) {
-        List<UserRecord> rows = mysqlJdbcTemplate.query(
-                SELECT_COLUMNS + " WHERE id = ?", this::mapRow, id);
-        return rows.stream().findFirst();
+        return Optional.ofNullable(userMapper.selectById(id));
     }
 
     public Optional<UserRecord> findByUsername(String username) {
-        List<UserRecord> rows = mysqlJdbcTemplate.query(
-                SELECT_COLUMNS + " WHERE username = ?", this::mapRow, username);
-        return rows.stream().findFirst();
+        UserRecord row = userMapper.selectOne(
+                new LambdaQueryWrapper<UserRecord>().eq(UserRecord::getUsername, username));
+        return Optional.ofNullable(row);
     }
 
     public boolean existsByUsername(String username) {
-        Long count = mysqlJdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM `user` WHERE username = ?", Long.class, username);
+        Long count = userMapper.selectCount(
+                new LambdaQueryWrapper<UserRecord>().eq(UserRecord::getUsername, username));
         return count != null && count > 0;
     }
 
     public int insert(String id, String username, String passwordHash, String role, boolean enabled) {
-        return mysqlJdbcTemplate.update(
-                "INSERT INTO `user` (id, username, password_hash, role, enabled, token_version) "
-                        + "VALUES (?, ?, ?, ?, ?, 0)",
-                id, username, passwordHash, role, enabled);
+        UserRecord row = new UserRecord();
+        row.setId(id);
+        row.setUsername(username);
+        row.setPasswordHash(passwordHash);
+        row.setRole(role);
+        row.setEnabled(enabled);
+        row.setTokenVersion(0);
+        return userMapper.insert(row);
     }
 
     public int updateRoleAndEnabled(String id, String role, boolean enabled) {
-        return mysqlJdbcTemplate.update(
-                "UPDATE `user` SET role = ?, enabled = ? WHERE id = ?", role, enabled, id);
+        return userMapper.update(null, new LambdaUpdateWrapper<UserRecord>()
+                .set(UserRecord::getRole, role)
+                .set(UserRecord::isEnabled, enabled)
+                .eq(UserRecord::getId, id));
     }
 
     public int updatePasswordHash(String id, String passwordHash) {
-        return mysqlJdbcTemplate.update(
-                "UPDATE `user` SET password_hash = ? WHERE id = ?", passwordHash, id);
+        return userMapper.update(null, new LambdaUpdateWrapper<UserRecord>()
+                .set(UserRecord::getPasswordHash, passwordHash)
+                .eq(UserRecord::getId, id));
     }
 
     public List<UserRecord> findPage(String keyword, String role, Boolean enabled, int limit, int offset) {
-        List<Object> params = new ArrayList<>();
-        String where = buildWhere(keyword, role, enabled, params);
-        params.add(limit);
-        params.add(offset);
-        return mysqlJdbcTemplate.query(
-                SELECT_COLUMNS + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
-                this::mapRow, params.toArray());
+        LambdaQueryWrapper<UserRecord> wrapper = buildFilter(keyword, role, enabled)
+                .orderByDesc(UserRecord::getCreatedAt)
+                .orderByDesc(UserRecord::getId)
+                // limit/offset are validated ints from the service layer; the raw fragment keeps
+                // the existing LIMIT/OFFSET semantics without changing this method's signature.
+                .last("LIMIT " + limit + " OFFSET " + offset);
+        return userMapper.selectList(wrapper);
     }
 
     public long count(String keyword, String role, Boolean enabled) {
-        List<Object> params = new ArrayList<>();
-        String where = buildWhere(keyword, role, enabled, params);
-        Long count = mysqlJdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM `user`" + where, Long.class, params.toArray());
+        Long count = userMapper.selectCount(buildFilter(keyword, role, enabled));
         return count == null ? 0 : count;
     }
 
@@ -88,42 +87,26 @@ public class UserRepository {
      * MySQL transaction (AdminUserService) so the last-admin check and the update are atomic.
      */
     public List<String> findEnabledAdminIdsForUpdate() {
-        return mysqlJdbcTemplate.query(
-                "SELECT id FROM `user` WHERE role = 'ADMIN' AND enabled = 1 FOR UPDATE",
-                (rs, rowNum) -> rs.getString(1));
+        return userMapper.selectEnabledAdminIdsForUpdate();
     }
 
-    private String buildWhere(String keyword, String role, Boolean enabled, List<Object> params) {
-        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+    private LambdaQueryWrapper<UserRecord> buildFilter(String keyword, String role, Boolean enabled) {
+        LambdaQueryWrapper<UserRecord> wrapper = new LambdaQueryWrapper<>();
         if (keyword != null && !keyword.isEmpty()) {
-            where.append(" AND username LIKE ?");
-            params.add("%" + escapeLike(keyword) + "%");
+            // LambdaQueryWrapper.like does not escape LIKE wildcards; keep the existing escaping
+            // so '%' / '_' / '\' in a keyword are matched literally as before.
+            wrapper.like(UserRecord::getUsername, escapeLike(keyword));
         }
         if (role != null) {
-            where.append(" AND role = ?");
-            params.add(role);
+            wrapper.eq(UserRecord::getRole, role);
         }
         if (enabled != null) {
-            where.append(" AND enabled = ?");
-            params.add(enabled);
+            wrapper.eq(UserRecord::isEnabled, enabled);
         }
-        return where.toString();
+        return wrapper;
     }
 
     private String escapeLike(String value) {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-    }
-
-    private UserRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
-        UserRecord row = new UserRecord();
-        row.setId(rs.getString("id"));
-        row.setUsername(rs.getString("username"));
-        row.setPasswordHash(rs.getString("password_hash"));
-        row.setRole(rs.getString("role"));
-        row.setEnabled(rs.getBoolean("enabled"));
-        row.setTokenVersion(rs.getInt("token_version"));
-        Timestamp created = rs.getTimestamp("created_at");
-        row.setCreatedAt(created == null ? null : created.toLocalDateTime());
-        return row;
     }
 }
