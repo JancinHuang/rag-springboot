@@ -1,6 +1,6 @@
 # 智能知识库系统（基于 Spring Boot 与 RAG 架构）
 
-一个面向毕业设计的本地 RAG 知识库问答系统：支持 JWT 登录/注册与 USER/ADMIN 两层角色（管理端用户管理、按登录用户隔离会话）、PDF/DOCX 文档上传与解析、父子分块与向量化、BM25 / 向量 / RRF 混合检索 / Cross-encoder 精排四种检索模式、SSE 流式问答、按 PDF 聚合的参考来源与原文预览、会话管理、回答反馈、推荐追问，以及管理端运行概览、检索日志、检索调试和系统设置页面。
+一个面向毕业设计的本地 RAG 知识库问答系统：支持 JWT 登录/注册与 USER/ADMIN 两层角色（管理端用户管理、按登录用户隔离会话、用户管理与业务变更审计）、PDF/DOCX 文档上传与解析、父子分块与向量化、BM25 / 向量 / RRF 混合检索 / Cross-encoder 精排四种检索模式、SSE 流式问答（失败对话不留记录）、按 PDF 聚合的参考来源与原文预览、会话管理、回答反馈、推荐追问，以及管理端运行概览（含用户统计）、检索日志、检索调试、示例问题、回答反馈、审计日志和系统设置页面。
 
 ## 功能概览
 
@@ -8,7 +8,7 @@
 
 | 页面 | 路径 | 说明 |
 |---|---|---|
-| 运行概览 | `/admin/dashboard` | 知识库/文档/会话/消息/反馈/检索调用统计、近 7 天趋势、检索模式分布、检索性能、最近会话 |
+| 运行概览 | `/admin/dashboard` | 知识库/文档/会话/消息/反馈/检索调用统计、近 7 天趋势、检索模式分布、检索性能、用户统计（用户总数、近 7 天活跃、角色分布、近 7 天新增用户趋势；仅聚合数字，不含任何会话标题/ID） |
 | 知识库 | `/admin/knowledge-bases` | 知识库 CRUD、名称搜索 |
 | 用户管理 | `/admin/users` | 用户列表（keyword/role/enabled 筛选、分页）、新建用户、修改角色/启用状态、重置密码；不能禁用自己或禁用/降级最后一个启用 ADMIN；不提供查看用户会话入口 |
 | 文档管理 | `/admin/knowledge-bases/:kbId/documents` | 拖拽上传、解析/分块/向量化状态轮询、文件名搜索 + 状态筛选、分块查看、删除 |
@@ -16,13 +16,14 @@
 | 检索调试 | `/admin/retrieval` | 四种检索模式调试、telemetry 展示、content 预览与全文 Tooltip |
 | 示例问题 | `/admin/sample-questions` | 按知识库配置对话端欢迎页示例问题（新增/编辑/删除、排序、知识库筛选） |
 | 回答反馈 | `/admin/feedback` | 查看用户对回答的点赞/点踩记录（筛选、详情弹窗、查看会话、Markdown 回答全文），用于人工评估与低质量回答复盘 |
-| 审计日志 | `/admin/audit-logs` | 业务变更审计：按业务类型/操作筛选，详情展示字段级变更前后对比与原始 JSON 快照 |
+| 审计日志 | `/admin/audit-logs` | 业务变更审计（含用户管理 `USER` 审计）：按业务类型/操作筛选，`operator` 为当前登录用户（无认证上下文/系统路径为 `system`），详情展示字段级变更前后对比与原始 JSON 快照（快照不含密码/哈希/token） |
 | 系统设置 | `/admin/settings` | 当前进程配置只读视图（架构、检索管线与开关、对话配置、模型服务、存储与数据源状态；不展示密钥） |
 
 ### 对话端（`/chat/*`）
 
 - 登录/注册页（`/login`，JWT 无状态认证）：ADMIN 登录后进入管理端，USER 仅可使用对话端与知识库/文档只读内容；所有会话与消息反馈按当前登录用户隔离（ADMIN 也只能看自己的会话）
 - 知识库选择（会话开始后锁定）、SSE 流式回答、停止生成、Enter 发送 / Shift+Enter 换行
+- 失败对话不留记录：LLM 未配置、调用异常、空回答/流式解析失败或检索异常时，后端不写 assistant 消息、删除本次请求落库的 user 消息，若本次新建会话则删除该会话（级联清理消息与引用）；已流出的部分 `delta` 也一并丢弃，前端回滚乐观 user 消息、把问题恢复到输入框并提示重试。用户主动「停止生成」/断开连接不算失败，保留已生成的部分回答
 - 欢迎页按当前知识库展示管理端配置的示例问题（未配置则不显示），点击填入输入框
 - 会话历史：搜索、重命名、删除、按时间显示、侧边栏折叠
 - 参考来源按文档聚合（每份 PDF 一个来源标签），仅展示回答实际使用到的文档（回答完成后由 LLM 做一次引用核对，失败回退排名第一的文档），点击弹窗直接查看原始 PDF / 下载原文，支持多文档分别引用
@@ -32,7 +33,7 @@
 
 ## 技术栈
 
-- **后端**：Spring Boot 3.4.4 / Java 17 / Maven 3.9，JDBC（JdbcTemplate），Spring Security 6（`SecurityFilterChain`，无状态 JWT）+ JJWT 0.13（HS256）+ BCrypt
+- **后端**：Spring Boot 3.4.4 / Java 17 / Maven 3.9；MySQL 单表仓储使用 MyBatis-Plus 3.5.7（BaseMapper/Wrapper + 注解 SQL，单一 MySQL `SqlSessionFactory` + 分页插件，无 XML mapper），PostgreSQL/pgvector、看板、检索日志与反馈审核仍用 JdbcTemplate；Spring Security 6（`SecurityFilterChain`，无状态 JWT）+ JJWT 0.13（HS256）+ BCrypt
 - **存储**：MySQL 8.0（`rag_meta` 元数据、会话、反馈、检索日志）+ PostgreSQL + pgvector（`rag_kb` 父子分块与 1024 维向量）+ 本地 Lucene BM25 索引
 - **外部模型**：OpenAI 兼容 Chat LLM（如 DashScope）、Embedding（`placeholder` / `openai` / `ollama`，默认本地 Ollama `bge-m3`，可切云端兼容 API）、Cross-encoder Reranker（`local` 本地 tiebreak / `dashscope` 通义 qwen3-rerank / `openai` 兼容端点，按 `RERANKER_PROVIDER` 切换；失败自动降级为 `HYBRID_RRF`）
 - **前端**：Vue 3 + TypeScript + Vite 7 + TDesign Vue Next + Pinia + Vue Router + Axios + markdown-it
@@ -49,11 +50,12 @@
 ## 目录结构
 
 ```
-backend/    Spring Boot 后端（controller / service / retrieval / repository / ingest / chat；含 Dockerfile）
+backend/    Spring Boot 后端（controller / service / retrieval / repository / mapper / entity / ingest / chat / security；含 Dockerfile）
 frontend/   Vue 3 前端（管理端 + 对话端；含 Dockerfile、nginx.conf）
 eval/       检索评测脚本、数据集与结果（eval/results/<run-id>/）
-scripts/    本地开发脚本（run-backend.ps1：加载 .env 并启动后端）
-docs/       契约与设计文档（含 db-schema-mysql.sql / db-schema-pg.sql 拆分初始化脚本）
+e2e/        Headless Chrome 冒烟测试（smoke.mjs）
+scripts/    本地开发脚本（run-backend.ps1：加载 .env 并启动后端；start-demo.ps1 / start-demo.bat：启动依赖与前后端）
+docs/       契约与设计文档（含 db-schema-mysql.sql / db-schema-pg.sql 拆分初始化脚本与 migrations/）
 docker-compose.yml  Docker + Nginx 完整部署栈（mysql / postgres / backend / frontend）
 ```
 
@@ -92,7 +94,8 @@ JWT_EXPIRATION=30m
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=<管理员初始密码>
 
-# Chat LLM（OpenAI 兼容，DashScope）
+# Chat LLM（OpenAI 兼容，DashScope；enable_thinking 由 application.yml 的 app.llm.enable-thinking 控制，
+# 默认 false；若模型只接受思考模式，如 glm-5.4，需在 application.yml 改为 true 后重建后端）
 LLM_MODEL=qwen-max
 LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 LLM_API_KEY=<DashScope API Key>
@@ -113,6 +116,7 @@ RERANKER_API_KEY=            # 可空，回退 EMBEDDING_API_KEY
 说明：
 - `EMBEDDING_PROVIDER` / `RERANKER_PROVIDER` 在 compose 中默认就是 `openai` / `dashscope`，不写也会用云端；真实 API Key 必须填。
 - 鉴权变量会透传给 `backend` 容器：`JWT_SECRET` 必填（缺失/非法时后端启动失败），`ADMIN_PASSWORD` 为空时跳过初始管理员创建并告警。`eval/run_eval.py` 与 `e2e/smoke.mjs` 也读取 `.env` 中的 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 以管理员身份登录。
+- `enable_thinking` 不是 `.env` 变量：由 `application.yml` 的 `app.llm.enable-thinking`（默认 `false`）统一控制流式回答与辅助非流式调用（查询改写、引用核对、推荐追问）；`deepseek-v4.1-flash-1214` 等默认即可用，`glm-5.4` 等只接受思考模式的模型需改为 `true` 并重启/重建后端。
 - `DB_HOST` / `MYSQL_HOST` 在 compose 中被固定为 `postgres` / `mysql`（`.env` 里的 `127.0.0.1` 仅本地脚本使用，容器忽略）。不要给 mysql 容器设置 `MYSQL_USER=root`（官方镜像会拒绝），后端以 `root` + `MYSQL_PASSWORD` 连接。
 - 云端 Reranker 在 `/api/v1/health` 中返回 `CONFIGURED`（不做 TCP 探测），`/admin/settings` 可看到 provider / model / API Key 状态。
 - **切换 Embedding 模型需要重新向量化已有文档**：新服务器是空库，首次部署后直接上传文档即可；若复用旧本地库数据，旧向量（bge-m3）与云端模型不兼容，需重新上传。
@@ -122,7 +126,7 @@ RERANKER_API_KEY=            # 可空，回退 EMBEDDING_API_KEY
 
 ```bash
 git clone <repo> && cd rag-springboot
-git checkout feature/cloud-provider     # 本次部署分支（含云端 provider 适配）
+git checkout main                      # main 已包含鉴权、MyBatis-Plus 与云端 provider 适配
 cp .env.example .env                    # 按上节填写密钥
 docker compose up -d --build
 docker compose ps
@@ -130,7 +134,7 @@ docker compose ps
 
 - 首次启动空卷时数据库自动初始化：`docs/db-schema-mysql.sql` 挂载到 mysql 的 `/docker-entrypoint-initdb.d/01-schema.sql`（建表于 `MYSQL_DATABASE`），`docs/db-schema-pg.sql` 挂载到 postgres 的 `/docker-entrypoint-initdb.d/01-schema.sql`（`CREATE EXTENSION vector` + 建表）。`docs/db-schema.sql` 仍是权威源，两份拆分文件需与其同步维护。
 - `backend` 在 mysql/postgres 健康检查通过后启动，`frontend` 在 backend `/api/v1/health` 为 `UP` 后启动。
-- 打开 `http://<服务器>/admin/dashboard`，上传文档即可使用。
+- 打开 `http://<服务器>/login`，用 `.env` 中的 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 登录（初始管理员由后端 `AdminBootstrapRunner` 在用户名不存在时自动创建），ADMIN 自动进入 `/admin/dashboard`，上传文档即可使用。普通用户可在 `/login` 自助注册（固定 `USER` 角色），登录后只能使用 `/chat` 与知识库/文档只读内容；`/admin/*` 仅 ADMIN 可访问，所有会话与消息反馈按当前登录用户隔离（ADMIN 也只能看自己的会话）。
 - 常用命令：
 
 ```bash
@@ -141,7 +145,7 @@ docker compose down -v                  # 停止并删除数据卷（重新初�
 docker compose up -d --build backend frontend   # 只重建应用镜像
 ```
 
-- 已有数据库升级结构时才需要手工执行 `docs/migrations/`；全新部署的 schema 已包含全部列与表。
+- 已有数据库升级结构时才需要手工执行 `docs/migrations/`（当前最新为 `005_add_user_and_session_owner.sql`，新增 `user` 表与 `chat_session.user_id`；`USER` 审计沿用 `audit_log` 表）；全新部署的 schema 已包含全部列与表。
 
 ## 本地运行（Windows，无需 Docker）
 
@@ -266,7 +270,7 @@ npm run dev
 - `app.chat.sse-timeout-ms`（默认 120000）、`app.chat.history-messages`（默认 6）
 - `app.auth.jwt.secret`（来自 `JWT_SECRET`，缺失/非法启动失败）、`app.auth.jwt.expiration`（来自 `JWT_EXPIRATION`，默认 `30m`）；`app.auth.admin.username` / `app.auth.admin.password`（来自 `ADMIN_USERNAME` / `ADMIN_PASSWORD`）、`app.auth.admin.bootstrap-retry-attempts`（默认 3）、`bootstrap-retry-delay-ms`（默认 5000，Docker 首次启动等待 MySQL 就绪，重试耗尽则启动失败）
 - `app.chat.query-rewrite-enabled`（默认 `false`）：开启后检索前用 LLM 改写问题；失败自动回退原问题；原始问题仍用于回答提示词、标题、消息与检索日志
-- `app.llm.*`（超时、重试 `max-retries`/`retry-backoff-ms`、温度）、`app.embedding.*`：超时与批大小参数
+- `app.llm.*`（超时、重试 `max-retries`/`retry-backoff-ms`、温度、`enable-thinking` 默认 `false`）、`app.embedding.*`：超时与批大小参数；`enable-thinking` 会作为流式回答与辅助非流式调用（查询改写、引用核对、推荐追问）请求中的 `enable_thinking` 字段，按所选 LLM 模型在 `application.yml` 中调整（`deepseek-v4.1-flash-1214` 等保持 `false`，`glm-5.4` 等只接受思考模式的模型改为 `true`），不是 `.env` 变量
 - `app.reranker.provider` / `app.reranker.model`：分别由 `RERANKER_PROVIDER` / `RERANKER_MODEL` 映射（默认 `local` / 按 provider 给默认值）；`app.reranker.connect-timeout-ms`、`read-timeout-ms` 为超时参数
 - `app.rrf.k`（默认 60）、`app.bm25.index-path`、`app.storage.root`
 
@@ -301,7 +305,7 @@ node e2e/smoke.mjs
 python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp32_qa.jsonl
 ```
 
-结果写入 `eval/results/<run-id>/`（`config.json` + 指标），评测前请确认 `/api/v1/health` 正常且 Embedding/Reranker 可用。已提交的评测结果见 `eval/results/2026-12-25-003/`。
+结果写入 `eval/results/<run-id>/`（`config.json` + 指标），评测前请确认 `/api/v1/health` 正常且 Embedding/Reranker 可用。已提交的评测结果见 `eval/results/2027-01-02-011607/`（鉴权后复跑，`verified=true`）与 `eval/results/2026-12-25-003/`。
 
 ## 已知限制
 
@@ -309,6 +313,8 @@ python eval/run_eval.py --kb-id <评测知识库ID> --dataset eval/datasets/esp3
 - 历史会话 `chat_session.user_id IS NULL` 保留在数据库中，但对所有用户（含 ADMIN）不可见；需要时可用一次性 SQL 归属给管理员。管理端「回答反馈」「检索日志」保留（仅展示治理所需的最小内容），不提供按用户浏览全部会话的入口；ADMIN 在 `/conversations` 下也只能看自己的会话。
 - 文档原文接口需要 `Authorization` 头，前端改为带 token 拉取 Blob 后以 object URL 预览/下载（不再利用浏览器内 Range 分段加载；整本 PDF 仍完整加载到浏览器用于预览）；DOCX 暂不支持在线预览，仅支持下载。
 - 管理端系统设置仍为只读配置视图（不展示 `JWT_SECRET`/`ADMIN_PASSWORD` 等密钥）。
+- 失败对话不留记录：聊天流失败（LLM 未配置/调用异常、空回答或流式解析失败、检索异常、user 消息落库失败）时不写 assistant 消息、删除本次请求落库的 user 消息，新建会话时删除该会话（级联清理 `chat_message`/`message_citation`）；流式已输出的部分 `delta` 也一并丢弃，前端回滚乐观 user 消息、把问题恢复到输入框并提示“请重试”。`retrieval_log` 仍只在成功路径写入；用户主动「停止生成」/断开连接不算失败，保留已生成的部分回答。历史遗留的 `content=''` 空 assistant 消息已清理。
+- LLM 请求参数 `enable_thinking` 由 `application.yml` 的 `app.llm.enable-thinking`（默认 `false`）控制，不新增 `.env` 变量；若模型只接受思考模式（如 `glm-5.4`，DashScope 返回 400 `enable_thinking parameter is restricted to True`），改为 `true` 后重启后端（Docker 需重建 backend 镜像）。若 SSE 返回 `error` 事件（400/401/429 等），请排查 `.env` 中 `LLM_API_KEY` 对应账号是否欠费或免费额度用完、模型名与 `LLM_BASE_URL` 是否正确；失败请求不会留下对话记录。
 - 推荐追问在回答完成时同步生成（会纳入 `done.telemetry.total_ms`），生成失败降级为空数组；结果随 assistant 消息落库（`chat_message.suggested_questions`），历史会话也会显示。参考来源只保存/展示回答实际使用的文档（引用核对同样为辅助 LLM 调用、计入 `total_ms`；失败回退排名第一的文档，核对输出为空则不显示来源；检索日志仍记录全部检索候选）。检索日志目前为检索/问答成功调用的 telemetry 与命中结果，失败调用与节点级链路追踪待扩展。
 - 反馈提交后可通过消息接口返回的 `feedback` 字段恢复高亮；不支持取消反馈（可重复提交覆盖为另一值）。
 - Embedding 与 Reranker 默认是本地外部服务（Ollama / tiebreak），也可按上文切到云端 API；演示前请通过 `/api/v1/health` 确认依赖状态。

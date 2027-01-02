@@ -81,10 +81,10 @@ mvn test
 |---|---|---|
 | `GET /api/v1/health` | 数据库 UP；LLM/embedding/reranker 依赖状态与 warnings；Reranker 未启动时报告 `reranker: DOWN` 与 warning | 通过 |
 | `GET /api/v1/system/settings` | 返回进程配置；响应不含 `.env` 中任何密码/API Key 值（脚本比对）；URL 已脱敏 | 通过 |
-| `GET /api/v1/dashboard/overview` | 统计字段聚合（KB/文档/会话/消息/反馈/检索次数、平均与 P95 耗时、模式分布、7 天趋势、最近会话） | 通过 |
+| `GET /api/v1/dashboard/overview` | 统计字段聚合（KB/文档/会话/消息/反馈/检索次数、平均与 P95 耗时、模式分布、7 天趋势、用户统计 `usersTotal`/`activeUsers7d`/`roleDistribution`/`newUsersTrend`；不返回 `recentConversations` 与会话标题/ID） | 通过 |
 | `GET /api/v1/retrieval-logs` | 分页、`mode`/`kbId`/`keyword` 过滤；非法 mode/page/size → 400 | 通过 |
 | `GET /api/v1/retrieval-logs/{id}` | 详情含文件名、parentIndex、父分块全文；非数字 id → 400；未知 id → 404 | 通过 |
-| `GET /api/v1/documents/{docId}/file` | 完整请求 → 200 `application/pdf`；`Range: bytes=0-99` → 206 + `Content-Range` + 100 字节；开区间 Range → 206；越界 → 416；`?download=true` → attachment | 通过 |
+| `GET /api/v1/documents/{docId}/file` | 完整请求 → 200 `application/pdf`；`Range: bytes=0-99` → 206 + `Content-Range` + 100 字节；开区间 Range → 206；越界 → 416；`?download=true` → attachment（鉴权改造后需携带 `Authorization: Bearer`） | 通过 |
 | `POST/DELETE /api/v1/conversations/*`、`PUT /api/v1/conversations/{id}` | 重命名 trim/空 400/未知 404；删除会话；消息与引用级联删除 | 通过 |
 | `POST /api/v1/messages/{id}/feedback` | UP/DOWN 覆盖写入；非法 rating/缺失 → 400；未知消息 → 404；`GET messages` 返回 `feedback` 用于前端恢复 | 通过 |
 | `GET /api/v1/feedback` | 列表含知识库、会话、用户问题、回答全文、模式、rating、时间；`rating=UP/DOWN` 过滤；非法 rating → 400 | 通过 |
@@ -129,11 +129,11 @@ node e2e/smoke.mjs   # headless Chrome 访问各页面检查关键元素与运�
 | 检索调试 | 四种模式检索、telemetry 展示、content 列 80 字截断 + 全文 Tooltip、content 可滚动 |
 | 检索日志 | 分页/模式/知识库/关键词筛选、当前页统计、详情抽屉耗时条与命中结果、查看会话 |
 | 系统设置 | 5 个分区、模型/数据源状态、无密钥泄露 |
-| 运行概览 | KPI、近 7 天双柱趋势、模式分布、检索性能、最近会话、快捷入口 |
+| 运行概览 | KPI、近 7 天双柱趋势、模式分布、检索性能、用户统计（用户总数/近 7 天活跃/角色分布/近 7 天新增用户）、快捷入口（无最近会话） |
 | 示例问题 | 管理端 CRUD/筛选/排序；对话端欢迎页按 KB 加载、未配置不显示、点击填入输入框 |
 | 回答反馈 | 对话端点赞/点踩高亮与刷新恢复；管理端反馈列表、好评/差评筛选、详情弹窗 Markdown 回答、查看会话；Dashboard 好评率 |
 | 审计日志 | 管理端业务类型/操作类型筛选（知识库+修改 → 1 条）、详情字段级 diff（id 未变更不高亮，name/description 高亮）、原始快照 JSON |
-| 对话端 | SSE 流式、停止生成、Enter/Shift+Enter、自动滚动策略、复制、推荐追问点击发送并能落库回显、参考来源按 PDF 聚合并仅展示回答实际使用的文档、PDF 原文预览（Range）、多文档分别引用、行内 `[n]` 编号清理、Markdown 渲染（代码块内 `arr[1]` 保留）、深色模式 |
+| 对话端 | SSE 流式、停止生成、Enter/Shift+Enter、自动滚动策略、复制、推荐追问点击发送并能落库回显、参考来源按 PDF 聚合并仅展示回答实际使用的文档、PDF 原文预览（带 token 拉取 Blob 后以 object URL 预览）、多文档分别引用、行内 `[n]` 编号清理、Markdown 渲染（代码块内 `arr[1]` 保留）、深色模式 |
 
 ## 6. 检索评测
 
